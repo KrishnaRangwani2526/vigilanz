@@ -60,7 +60,7 @@ function authSetupMessage() {
 }
 let pendingFresh = false;
 function afterSignIn(fresh) {
-  if (booted) { syncAccess(); render(); }
+  if (booted) { syncAccess(); startDataSubscriptions(); render(); }
   if (fresh && session && session.demo && !listLoaded) return setTimeout(() => afterSignIn(true), 300);
   document.body.classList.remove("signedout"); paintMe();
   // Every sign-in (and each new browser session) starts with the tour.
@@ -76,12 +76,24 @@ function appSession(authSession) {
   return { id: u.id, email, name, at: u.last_sign_in_at || new Date().toISOString() };
 }
 function setAuthSession(authSession, fresh) {
-  session = appSession(authSession);
+  const wasSignedIn = !!session;
+  const nextSession = appSession(authSession);
+  const changingUser = session && nextSession && session.id !== nextSession.id;
+  if ((wasSignedIn && !nextSession) || changingUser) {
+    stopDataSubscriptions();
+    dir = null; methodCfg = null; proposal = null; prog = { ctrl: {}, audit: [] };
+    list = []; listLoaded = false; listNote = ""; cur = null;
+  }
+  session = nextSession;
+  me = session ? session.id : null;
+  canEdit = !!session;
   if (!session) {
     role = "business";
     closeModal();
     document.body.classList.add("signedout");
-    if (booted) { location.hash = "home"; syncAccess(); render(); }
+    if (booted) {
+      location.hash = "home"; syncAccess(); render();
+    }
     return;
   }
   if (booted) afterSignIn(fresh);
@@ -192,10 +204,10 @@ const hasDir = () => Object.keys(dirUsers()).length > 0;
 const myEntry = () => (session && !session.demo ? dirUsers()[lc(session.email)] : null);
 function myRoles() {
   if (!session) return [];
-  if (session.demo || !hasDir()) return ROLE_KEYS.slice();
+  if (session.demo) return ROLE_KEYS.slice();
   const e = myEntry(); return e ? ROLE_KEYS.filter((r) => (e.roles || []).includes(r)) : [];
 }
-const isAdmin = () => !!session && canEdit && (session.demo || !hasDir() || !!(myEntry() || {}).admin);
+const isAdmin = () => !!session && canEdit && (session.demo || !!(myEntry() || {}).admin);
 // Identity used for segregation of duties. In the demo, each role acts as a separate person.
 const actorId = () => (session && session.demo ? "demo-" + role : lc(session && session.email));
 const actorName = () => (session && session.demo ? "Demo " + ROLES[role].name.toLowerCase() : (myEntry() || {}).name || (session && session.name) || "Unknown");
@@ -270,8 +282,8 @@ function viewUsers() {
   if (!isAdmin()) return `<div class="card empty"><h2>Only administrators can manage users</h2><p class="mute">Ask your Vigilanza administrator to change your access.</p><a class="btn pri" href="#home">Back to assessments</a></div>`;
   const U = Object.entries(dirUsers()).sort((x, y) => String(x[1].name).localeCompare(String(y[1].name)));
   const box = (email, r, on) => `<label class="small" style="display:inline-flex;gap:6px;align-items:center;min-height:36px;margin-right:12px"><input type="checkbox" data-uset="${esc(email)}|${r}" ${on ? "checked" : ""}> ${r === "admin" ? "Administrator" : esc(ROLES[r].name)}</label>`;
-  return `<h1>Users and roles</h1><p class="lead mute">Roles decide what each person can do. The person who prepares an assessment can't test or approve it, and the tester can't approve it.</p>
-  ${!hasDir() ? `<div class="banner">No users are set up yet, so everyone who signs in can act in every role. Add yourself as an administrator first, then add your team.</div>` : ""}
+  return `<h1>Users and roles</h1><p class="lead mute">Assign app roles to Supabase accounts. Create or invite the account in Supabase Authentication first. The person who prepares an assessment can't test or approve it, and the tester can't approve it.</p>
+  ${!hasDir() ? `<div class="banner">No workspace users are configured. Set up the first administrator in Supabase before adding team members.</div>` : ""}
   <div class="card" style="margin-bottom:16px"><h3>Add a person</h3>
    <div class="form2" style="margin-top:10px"><div class="field"><label for="nuName">Name</label><input id="nuName" autocomplete="off"></div><div class="field"><label for="nuEmail">Work email</label><input id="nuEmail" type="email" autocomplete="off" value="${!hasDir() && session && session.email ? esc(session.email) : ""}"></div></div>
    <div style="margin-top:10px">${ROLE_KEYS.map((r) => `<label class="small" style="display:inline-flex;gap:6px;align-items:center;min-height:36px;margin-right:12px"><input type="checkbox" id="nu_${r}" ${r === "business" ? "checked" : ""}> ${esc(ROLES[r].name)}</label>`).join("")}<label class="small" style="display:inline-flex;gap:6px;align-items:center;min-height:36px"><input type="checkbox" id="nu_admin" ${!hasDir() ? "checked" : ""}> Administrator</label></div>
@@ -395,6 +407,26 @@ const Local = {
   subs: {},
   emit(prefix) { (this.subs[prefix] || []).forEach((f) => f()); },
   list(col) { const out = []; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith(this.key(col + "/"))) { const v = JSON.parse(localStorage.getItem(k)); if (v) out.push({ id: k.split("/").pop(), data: v }); } } } catch {} return out; },
+  all() {
+    const out = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith("airm.db.")) continue;
+      const path = key.slice("airm.db.".length), slash = path.indexOf("/");
+      if (slash < 1 || slash === path.length - 1) continue;
+      let body;
+      try { body = JSON.parse(localStorage.getItem(key)); }
+      catch (error) { throw new Error("Couldn't read saved browser data at " + path + ": " + error.message); }
+      if (body && typeof body === "object") out.push({ collection: path.slice(0, slash), document_id: path.slice(slash + 1), body });
+    }
+    return out;
+  },
+};
+const hasRemoteSession = () => !!authClient && !!session && !session.demo;
+const storeError = (error) => {
+  const result = new Error(error && error.message ? error.message : "Supabase data request failed.");
+  result.code = error && error.code === "42501" ? "invalid_argument" : error && error.code;
+  return result;
 };
 const Store = {
   subscribeList(col, cb) {
@@ -403,21 +435,192 @@ const Store = {
       return db.collection(col).onSnapshot((snap) => { if (!snap.metadata.fromCache) { clearTimeout(t); listNote = ""; } cb(snap.docs.filter((d) => d.exists).map((d) => ({ id: d.id, data: d.data() }))); },
         (e) => { clearTimeout(t); listNote = "Couldn't load saved assessments (" + e.code + ")."; cb([]); });
     }
+    if (hasRemoteSession()) {
+      let active = true;
+      const refresh = async () => {
+        try {
+          const { data, error } = await authClient.from("vigilanza_documents")
+            .select("document_id, body").eq("collection", col).order("updated_at", { ascending: false });
+          if (!active) return;
+          if (error) {
+            listNote = "Couldn't load saved assessments (" + error.message + ").";
+            cb([]);
+            return;
+          }
+          listNote = "";
+          cb((data || []).map((row) => ({ id: row.document_id, data: row.body })));
+        } catch (error) {
+          if (!active) return;
+          listNote = "Couldn't load saved assessments (" + (error.message || "network error") + ").";
+          cb([]);
+        }
+      };
+      const channel = authClient.channel("documents-list-" + col + "-" + Math.random().toString(36).slice(2))
+        .on("postgres_changes", { event: "*", schema: "public", table: "vigilanza_documents", filter: "collection=eq." + col }, refresh)
+        .subscribe((status) => {
+          if (active && (status === "CHANNEL_ERROR" || status === "TIMED_OUT")) {
+            listNote = "Live updates aren't available. Reload to check for changes.";
+            render();
+          }
+        });
+      const timer = setTimeout(() => {
+        if (active && !listLoaded) { listNote = "The shared workspace is taking longer than expected to load."; render(); }
+      }, 10000);
+      const done = () => clearTimeout(timer);
+      refresh().then(done, (error) => {
+        if (!active) return;
+        done(); listNote = "Couldn't load saved assessments (" + error.message + ")."; cb([]);
+      });
+      return () => { active = false; done(); authClient.removeChannel(channel); };
+    }
     const f = () => cb(Local.list(col)); (Local.subs[col] ||= []).push(f); f(); return () => {};
   },
   subscribeDoc(path, cb) {
     if (db) return db.doc(path).onSnapshot((s) => cb(s.exists ? s.data() : null, s.metadata), () => cb(null, {}));
     const col = path.split("/")[0], f = () => cb(lsGet(Local.key(path), null), {});
+    if (hasRemoteSession()) {
+      const documentId = path.slice(path.indexOf("/") + 1);
+      let active = true;
+      const refresh = async () => {
+        try {
+          const { data, error } = await authClient.from("vigilanza_documents")
+            .select("body").eq("collection", col).eq("document_id", documentId).maybeSingle();
+          if (!active) return;
+          cb(error ? null : data ? data.body : null, error ? { error } : { fromCache: false });
+        } catch (error) {
+          if (active) cb(null, { error });
+        }
+      };
+      const channel = authClient.channel("document-" + col + "-" + documentId + "-" + Math.random().toString(36).slice(2))
+        .on("postgres_changes", { event: "*", schema: "public", table: "vigilanza_documents", filter: "collection=eq." + col }, (event) => {
+          const row = event.new && event.new.document_id ? event.new : event.old;
+          if (row && row.document_id === documentId) refresh();
+        })
+        .subscribe();
+      refresh();
+      return () => { active = false; authClient.removeChannel(channel); };
+    }
     (Local.subs[col] ||= []).push(f); f(); return () => { Local.subs[col] = (Local.subs[col] || []).filter((x) => x !== f); };
   },
-  async get(path) { if (db) { const s = await db.doc(path).get(); return s.exists ? s.data() : null; } return lsGet(Local.key(path), null); },
+  async get(path) {
+    if (db) { const s = await db.doc(path).get(); return s.exists ? s.data() : null; }
+    if (hasRemoteSession()) {
+      const [collection, ...parts] = path.split("/"), documentId = parts.join("/");
+      const { data, error } = await authClient.from("vigilanza_documents")
+        .select("body").eq("collection", collection).eq("document_id", documentId).maybeSingle();
+      if (error) throw storeError(error);
+      return data ? data.body : null;
+    }
+    return lsGet(Local.key(path), null);
+  },
   async set(path, data) {
     if (db) return db.doc(path).set(data);
+    if (hasRemoteSession()) {
+      const [collection, ...parts] = path.split("/"), documentId = parts.join("/");
+      const table = authClient.from("vigilanza_documents");
+      const { data: existing, error: readError } = await table.select("document_id")
+        .eq("collection", collection).eq("document_id", documentId).maybeSingle();
+      if (readError) throw storeError(readError);
+      if (existing) {
+        const { data: updated, error } = await table.update({ body: data })
+          .eq("collection", collection).eq("document_id", documentId).select("document_id").maybeSingle();
+        if (error) throw storeError(error);
+        if (!updated) throw new Error("The shared record could not be updated. Reload and try again.");
+      } else {
+        const { error } = await table.insert({ collection, document_id: documentId, body: data });
+        if (error) throw storeError(error);
+      }
+      return;
+    }
     try { localStorage.setItem(Local.key(path), JSON.stringify(data)); } catch (e) { throw { code: "quota_exceeded", message: "Browser storage is full." }; }
     Local.emit(path.split("/")[0]);
   },
-  async del(path) { if (db) return db.doc(path).delete(); try { localStorage.removeItem(Local.key(path)); } catch {} Local.emit(path.split("/")[0]); },
+  async del(path) {
+    if (db) return db.doc(path).delete();
+    if (hasRemoteSession()) {
+      const [collection, ...parts] = path.split("/"), documentId = parts.join("/");
+      const { error } = await authClient.from("vigilanza_documents").delete()
+        .eq("collection", collection).eq("document_id", documentId);
+      if (error) throw storeError(error);
+      return;
+    }
+    try { localStorage.removeItem(Local.key(path)); } catch {}
+    Local.emit(path.split("/")[0]);
+  },
 };
+let dataUnsubs = [];
+let dataSubscriptionsStarted = false;
+function stopDataSubscriptions() {
+  dataUnsubs.forEach((unsubscribe) => unsubscribe());
+  dataUnsubs = [];
+  dataSubscriptionsStarted = false;
+  if (cur) {
+    cur.unsubA && cur.unsubA(); cur.unsubC && cur.unsubC(); cur = null;
+  }
+  ["a", "c"].forEach((kind) => { clearTimeout(save[kind].t); save[kind].dirty = false; });
+}
+function startDataSubscriptions() {
+  if (dataSubscriptionsStarted || !session) return;
+  dataSubscriptionsStarted = true;
+  dataUnsubs = [
+    Store.subscribeDoc("config/method", (data) => {
+      methodCfg = data || null;
+      if (data && data.method) { M = { ...clone(DEF), ...clone(data.method) }; if (location.hash !== "#settings" || !proposal) draftM = null; }
+      render();
+    }),
+    Store.subscribeDoc("config/methodProposal", (data) => {
+      proposal = data && data.method ? data : null;
+      if (location.hash === "#settings") draftM = null;
+      render();
+    }),
+    Store.subscribeDoc("programme/controls", (data) => {
+      if (progSave.dirty || progSave.busy) return;
+      prog = data && data.ctrl ? data : { ctrl: {}, audit: [] };
+      if (location.hash === "#programme" || cur) render(true);
+    }),
+    Store.subscribeDoc("config/users", (data, meta) => {
+      if (meta && meta.error) {
+        listNote = "Couldn't load workspace roles (" + meta.error.message + ").";
+        syncAccess(); render(); return;
+      }
+      listNote = "";
+      dir = data && data.users ? data : null;
+      syncAccess(); refreshLocalMigration(); render();
+    }),
+    Store.subscribeList("assessments", (rows) => {
+      list = rows; listLoaded = true; if (!cur) render();
+    }),
+  ].filter(Boolean);
+  refreshLocalMigration();
+}
+let localMigrationCount = 0;
+let localMigrationError = "";
+function refreshLocalMigration() {
+  localMigrationCount = 0; localMigrationError = "";
+  if (!hasRemoteSession() || !isAdmin() || lsGet("airm.supabase.migrationComplete", 0)) return;
+  try { localMigrationCount = Local.all().length; }
+  catch (error) { localMigrationError = error.message || "Couldn't inspect browser data."; }
+}
+async function migrateLocalData() {
+  if (!hasRemoteSession() || !isAdmin()) return toast("Only a workspace administrator can migrate browser data.");
+  let docs;
+  try { docs = Local.all(); }
+  catch (error) { return toast(error.message || "Couldn't read browser data."); }
+  if (!docs.length) { localMigrationCount = 0; return toast("No saved browser data was found."); }
+  try {
+    let imported = 0;
+    for (let i = 0; i < docs.length; i += 25) {
+      const { data, error } = await authClient.rpc("import_vigilanza_documents", { p_documents: docs.slice(i, i + 25) });
+      if (error) throw storeError(error);
+      imported += Number(data) || 0;
+    }
+    lsSet("airm.supabase.migrationComplete", 1);
+    localMigrationCount = 0; localMigrationError = ""; render();
+    toast(`Imported ${imported} records. Existing shared records were kept.`);
+  } catch (error) {
+    toast("Couldn't migrate browser data: " + (error.message || "Supabase returned an error."));
+  }
+}
 
 /* ======================= calc helpers ======================= */
 const methodFor = (a) => (a && a.status === "Approved" && a.methodSnapshot ? a.methodSnapshot : M);
@@ -503,6 +706,9 @@ function openAssessment(id) {
   const t = setTimeout(() => { if (cur && cur.id === id && !cur.loaded) { cur.missing = "slow"; render(); } }, 10000);
   cur.unsubA = Store.subscribeDoc("assessments/" + id, (data, meta) => {
     if (!cur || cur.id !== id) return;
+    if (meta && meta.error) {
+      clearTimeout(t); cur.missing = "error"; cur.loadError = meta.error.message; cur.loaded = true; render(); return;
+    }
     if (meta && meta.fromCache === false) clearTimeout(t);
     if (save.a.dirty || save.a.busy) return;
     if (!data) { if (meta && meta.fromCache) return; clearTimeout(t); cur.missing = "gone"; cur.loaded = true; render(); return; }
@@ -544,7 +750,9 @@ function render(keepFocus) {
 
 /* ======================= HOME ======================= */
 function viewHome() {
-  const banner = !db ? `<div class="banner">Shared saving isn't available right now, so assessments are kept in this browser only and your team can't see them yet.</div>` : "";
+  const banner = !db && !hasRemoteSession() ? `<div class="banner">Shared saving isn't available right now, so assessments are kept in this browser only and your team can't see them yet.</div>` : "";
+  const migration = localMigrationError ? `<div class="banner">Couldn't inspect saved browser data: ${esc(localMigrationError)}</div>`
+    : localMigrationCount ? `<div class="banner info">Found ${localMigrationCount} saved records in this browser. Migrate them to the shared workspace? Existing shared records will not be overwritten. <button class="btn sm" data-act="migrateLocal">Migrate browser data</button></div>` : "";
   const q = ui.homeQ.toLowerCase();
   const rows = list.filter((x) => (!q || JSON.stringify([x.data.header?.name, x.data.header?.inventoryId, x.data.header?.businessOwner]).toLowerCase().includes(q)) && (ui.homeS === "Archived" ? !!x.data.archived : !x.data.archived && (!ui.homeS || x.data.status === ui.homeS)))
     .sort((a, b) => String(b.data.updatedAt || "").localeCompare(String(a.data.updatedAt || "")));
@@ -559,8 +767,8 @@ function viewHome() {
          <td><div class="bar" title="${s.progress || 0}% complete"><i style="width:${Math.max(0, Math.min(100, +s.progress || 0))}%"></i></div><span class="small mute">${+s.progress || 0}%</span></td>
          <td class="nowrap small">${esc(fmtDate(a.updatedAt))}</td><td><button class="btn sm" data-open="${esc(x.id)}">Open</button></td></tr>`; }).join("") || `<tr><td colspan="7" class="mute">No assessments match your search.</td></tr>`}
        </tbody></table></div>`;
-  const access = session && !myRoles().length ? `<div class="banner">You're signed in as ${esc(session.email)}, but you haven't been given a role yet. Ask your Vigilanza administrator to add you. You can view assessments in the meantime.</div>` : isAdmin() && !hasDir() && !session.demo ? `<div class="banner info">No users are set up yet, so anyone who signs in can act in every role. <a href="#users">Set up users and roles</a> to turn on segregation of duties.</div>` : session && session.demo ? `<div class="banner info">Demo workspace: switch "Acting as" to play each role. Each role counts as a different person, so segregation of duties still applies.</div>` : "";
-  return `${banner}${access}${listNote ? `<div class="banner">${esc(listNote)}</div>` : ""}
+  const access = session && !myRoles().length ? `<div class="banner">You're signed in as ${esc(session.email)}, but haven't been assigned a role. Ask your Vigilanza administrator to add you; shared assessments stay unavailable until then.</div>` : isAdmin() && !hasDir() && !session.demo ? `<div class="banner info">No users are set up yet. <a href="#users">Set up users and roles</a> to enable access.</div>` : session && session.demo ? `<div class="banner info">Demo workspace: switch "Acting as" to play each role. Each role counts as a different person, so segregation of duties still applies.</div>` : "";
+  return `${banner}${access}${migration}${listNote ? `<div class="banner">${esc(listNote)}</div>` : ""}
   <section class="hero">
     <div><h1>Assess an AI use case against the MAS AI risk guidelines</h1>
       <p class="lead mute">Answer plain questions about the AI, and the portal works out its materiality, the risks that apply, the controls to test and the residual risk. It follows the AI Risk Control Testing Sheet step for step.</p>
@@ -579,9 +787,11 @@ function viewHome() {
 /* ======================= ASSESSMENT ======================= */
 function viewAssessment() {
   if (!cur.loaded) return cur.missing === "slow" ? `<div class="banner">This assessment can't be reached yet. Check your connection; it will appear as soon as it loads.</div>` : `<div class="loading">Opening assessment…</div>`;
+  if (cur.missing === "error") return `<div class="card empty"><h2>Couldn't load this assessment</h2><p class="mute">${esc(cur.loadError || "Check your connection and access, then try again.")}</p><a class="btn pri" href="#home">Back to assessments</a></div>`;
   if (cur.missing === "gone" || !cur.a) return `<div class="card empty"><h2>This assessment was not found</h2><p class="mute">It may have been deleted.</p><a class="btn pri" href="#home">Back to assessments</a></div>`;
   const a = cur.a, R = calc(a, cur.c), done = stepDone(R, a);
   const locked = a.status === "Approved" || readOnly || !!a.archived;
+  const canArchive = role === "reviewer" || isAdmin();
   const body = [stepDetails, step1, step2, step3, step3, step5, step6][ui.step](a, R, locked);
   return `<div class="ahead"><div><a href="#home" class="small">← All assessments</a><h1>${esc(a.header?.name || "Untitled use case")}</h1>
       <div class="toolbar" style="margin:6px 0 0">${statusChip(a.status)}${a.archived ? `<span class="chip">Archived</span>` : ""}${a.sample ? `<span class="chip">Sample</span>` : ""}<span class="chip" title="Method version">Method ${esc(vlabel(a.status === "Approved" && a.methodVersion ? a.methodVersion : methodVersion()))}</span><span class="saving" id="saveState" aria-live="polite">${esc(save.state)}</span></div></div>
@@ -589,7 +799,7 @@ function viewAssessment() {
       <button class="btn sm" data-act="xlsx" ${downloads ? "" : "disabled title='Downloads are not available in this view'"}>Excel workbook</button>
       <button class="btn sm" data-act="pdf" ${downloads ? "" : "disabled title='Downloads are not available in this view'"}>PDF summary</button>
       <button class="btn sm" data-act="copyA">Duplicate</button>
-      ${a.archived ? `<button class="btn sm" data-act="restore" ${readOnly ? "disabled" : ""}>Restore</button>${isAdmin() ? `<button class="btn sm danger" data-act="del">Delete permanently</button>` : ""}` : `<button class="btn sm" data-act="archive" ${readOnly ? "disabled" : ""}>Archive</button>`}</div></div>
+      ${a.archived ? `<button class="btn sm" data-act="restore" ${readOnly || !canArchive ? "disabled" : ""}>Restore</button>${isAdmin() ? `<button class="btn sm danger" data-act="del">Delete permanently</button>` : ""}` : `<button class="btn sm" data-act="archive" ${readOnly || !canArchive ? "disabled" : ""}>Archive</button>`}</div></div>
   ${a.archived ? `<div class="banner info">Archived by ${esc(a.archived.name)} on ${esc(fmtDate(a.archived.at))}. It is read-only and hidden from the main list. Restore it to make changes.</div>` : ""}
   ${a.status === "Approved" && !readOnly && !a.archived ? `<div class="banner info">This assessment is approved, so it is locked and uses the method values that applied when it was approved. A reviewer can reopen it on Step 5.</div>` : ""}
   ${readOnly ? `<div class="banner">You can view this assessment, but your access doesn't allow changes.</div>` : ""}
@@ -977,14 +1187,20 @@ function showTour(i = 0) {
 
 /* ======================= actions ======================= */
 async function createAssessment(a, ctrl) {
+  if (!isAdmin() && !myRoles().includes("business")) {
+    toast("Only a business user or administrator can create assessments.");
+    return false;
+  }
   const id = newId();
   a.summary = summaryOf(Eng.run(D, M, { ...a, ctrl: ctrl || {} }));
   try {
     await Store.set("assessments/" + id, a);
     if (ctrl) await Store.set("controlResults/" + id, { ctrl });
     go(id + "-s" + (a.sample ? 6 : 0));
+    return true;
   } catch (e) {
     toast(e && e.code === "quota_exceeded" ? "Storage is full. Delete an old assessment first." : e && e.code === "invalid_argument" ? "Your access to this page doesn't allow creating assessments." : "Couldn't create the assessment. Please try again.");
+    return false;
   }
 }
 function sampleAssessment() {
@@ -1078,6 +1294,7 @@ document.addEventListener("click", (ev) => {
   const el = ev.target.closest("[data-act]"); if (!el) return;
   const act = el.dataset.act, v = el.dataset.v;
   if (act === "open") return;
+  if (act === "migrateLocal") return migrateLocalData();
   if (act === "new") return createAssessment(blankAssessment());
   if (act === "sample") { const [a, c] = sampleAssessment(); return createAssessment(a, c); }
   if (act === "tour") return showTour(+v);
@@ -1113,11 +1330,22 @@ document.addEventListener("click", (ev) => {
   if (act === "auditAll") { ui.auditAll = true; return render(false); }
   if (act === "auditCsv") return saveFile(fileBase(cur.a) + "_change_log.csv", new Blob([auditCsv(cur.a)], { type: "text/csv" }));
   if (act === "auditCopy") { navigator.clipboard.writeText(auditCsv(cur.a)).then(() => toast("Change log copied as CSV."), () => toast("Couldn't copy. Use Download CSV instead.")); return; }
-  if (act === "archive") return ask("Archive this assessment?", "It becomes read-only and moves out of the main list. Nothing is deleted, and it can be restored at any time.", "Archive", true, (note) => { const from = cur.a.status; cur.a.archived = { ...actor(), note: note.trim() }; audit("Archived", "No", "Yes"); logEvent("Archived", note.trim()); touch("a"); render(); toast("Assessment archived."); });
-  if (act === "restore") { delete cur.a.archived; audit("Archived", "Yes", "No"); logEvent("Restored from archive"); touch("a"); render(); return toast("Assessment restored."); }
+  if (act === "archive") {
+    if (role !== "reviewer" && !isAdmin()) return toast("Only a reviewer or administrator can archive assessments.");
+    return ask("Archive this assessment?", "It becomes read-only and moves out of the main list. Nothing is deleted, and it can be restored at any time.", "Archive", true, (note) => { const from = cur.a.status; cur.a.archived = { ...actor(), note: note.trim() }; audit("Archived", "No", "Yes"); logEvent("Archived", note.trim()); touch("a"); render(); toast("Assessment archived."); });
+  }
+  if (act === "restore") {
+    if (role !== "reviewer" && !isAdmin()) return toast("Only a reviewer or administrator can restore assessments.");
+    delete cur.a.archived; audit("Archived", "Yes", "No"); logEvent("Restored from archive"); touch("a"); render(); return toast("Assessment restored.");
+  }
   if (act === "xlsx") return exportXlsx();
   if (act === "pdf") return exportPdf();
-  if (act === "copyA") { const a = clone(cur.a); a.header.name = (a.header.name || "Untitled") + " (copy)"; a.status = "Draft"; delete a.methodSnapshot; a.sample = false; a.history = [{ at: new Date().toISOString(), by: actorId(), byName: actorName(), role, action: "Created as a copy" }]; a.audit = []; a.people = {}; delete a.archived; a.methodVersion = methodVersion(); a.createdAt = a.updatedAt = new Date().toISOString(); return createAssessment(a, clone(cur.c.ctrl)); }
+  if (act === "copyA") {
+    const a = clone(cur.a); a.header.name = (a.header.name || "Untitled") + " (copy)"; a.status = "Draft"; delete a.methodSnapshot; a.sample = false;
+    a.history = [{ at: new Date().toISOString(), by: actorId(), byName: actorName(), role, action: "Created as a copy" }];
+    a.audit = []; a.people = {}; delete a.archived; a.methodVersion = methodVersion(); a.createdAt = a.updatedAt = new Date().toISOString(); a.createdBy = me;
+    return createAssessment(a).then((created) => { if (created) toast("Copied. Control test results were cleared for a fresh test."); });
+  }
   if (act === "del") { const id = cur.id; if (!isAdmin() || !cur.a.archived) return; return ask("Delete permanently?", "This removes the assessment and its change log for everyone. It can't be undone. Archiving keeps the record instead.", "Delete permanently", false, async () => { try { await Store.del("assessments/" + id); await Store.del("controlResults/" + id); toast("Assessment deleted."); go("home"); } catch { toast("Couldn't delete it. Your access may not allow it."); } }); }
 });
 document.addEventListener("toggle", (ev) => { const d = ev.target; if (d.matches && d.matches("details[data-about]") && !d.open) { const s = lsGet("airm.about", {}); s[d.dataset.about] = 1; lsSet("airm.about", s); } }, true);
@@ -1206,12 +1434,7 @@ window.addEventListener("beforeunload", () => { if (save.a.dirty) flush("a"); if
     try { const w = await user.can("data.write"); if (w === false) hostReadOnly = readOnly = true; } catch {}
   }
   if (!db) canEdit = true; // browser-only mode: the person owns their own copy
-  Store.subscribeDoc("config/method", (data) => { methodCfg = data || null; if (data && data.method) { M = { ...clone(DEF), ...clone(data.method) }; if (location.hash !== "#settings" || !proposal) draftM = null; } render(); });
-  Store.subscribeDoc("config/methodProposal", (data) => { proposal = data && data.method ? data : null; if (location.hash === "#settings") draftM = null; render(); });
-  Store.subscribeDoc("programme/controls", (data) => { if (progSave.dirty || progSave.busy) return; prog = data && data.ctrl ? data : { ctrl: {}, audit: [] }; if (location.hash === "#programme" || cur) render(true); });
-  Store.subscribeDoc("config/users", (data) => { dir = data && data.users ? data : null; syncAccess(); render(); });
   syncAccess();
-  Store.subscribeList("assessments", (rows) => { list = rows; listLoaded = true; if (!cur) render(); });
   route();
   booted = true;
   if (session) afterSignIn(pendingFresh);
