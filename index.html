@@ -245,15 +245,23 @@ body.signedout #gate{display:grid}
    <div class="or">or with email</div>
    <div class="field"><label for="gEmail">Work email</label><input id="gEmail" type="email" autocomplete="username" placeholder="name@yourbank.com"></div>
    <div class="field"><label for="gPw">Password</label><input id="gPw" type="password" autocomplete="current-password"></div>
-   <div class="g-row"><label><input type="checkbox" id="gKeep" checked> Keep me signed in</label><button type="button" class="btn ghost sm" id="gForgot">Forgot password?</button></div>
+   <div class="g-row"><span class="small mute">Supabase manages your sign-in session.</span><button type="button" class="btn ghost sm" id="gForgot">Forgot password?</button></div>
    <button class="g-go" type="submit">Sign in</button>
    <p class="g-msg" id="gMsg" role="status" hidden></p>
    <div class="g-alt">
     <span>New to Vigilanza? <button type="button" id="gRequest">Request access</button></span>
     <span>Evaluating? <button type="button" id="gDemo">Explore with sample data</button></span>
    </div>
-   <p class="small mute" style="margin:0">Prototype: sign-in identifies you on this device and is not yet a security control. Your administrator sets your roles. Single sign-on arrives with the hosted version.</p>
+   <p class="small mute" style="margin:0">Sign-in uses Supabase. Your administrator assigns your roles. Single sign-on is not configured yet.</p>
    <div class="g-foot"><span>Vigilanza v1.0</span><span>Privacy</span><span>Terms</span><span>Security</span><span>Aligned to the MAS Guidelines on AI Risk Management. Not affiliated with or endorsed by MAS.</span></div>
+  </form>
+  <form class="g-form" id="gResetForm" hidden>
+   <h2>Set a new password</h2>
+   <p class="sub">Choose a new password for your account.</p>
+   <div class="field"><label for="gNewPw">New password</label><input id="gNewPw" type="password" autocomplete="new-password" required></div>
+   <button class="g-go" type="submit">Update password</button>
+   <p class="g-msg" id="gResetMsg" role="status" hidden></p>
+   <button class="btn ghost" id="gResetCancel" type="button">Back to sign in</button>
   </form>
  </div>
 </section>
@@ -275,6 +283,8 @@ body.signedout #gate{display:grid}
 <div id="layer"></div>
 <script src="engine.js"></script>
 <script src="exporter.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

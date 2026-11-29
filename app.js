@@ -35,7 +35,17 @@ const STATUS = ["Draft", "Ready for testing", "Ready for review", "Returned", "A
 
 
 /* ======================= sign-in ======================= */
-let session = lsGet("tenetra.session", null) || (() => { try { return JSON.parse(sessionStorage.getItem("tenetra.session")); } catch { return null; } })();
+const supabaseConfig = window.VIGILANZA_SUPABASE_CONFIG || {};
+const authConfigReady = typeof supabaseConfig.url === "string"
+  && supabaseConfig.url.startsWith("https://")
+  && !supabaseConfig.url.includes("PASTE_")
+  && typeof supabaseConfig.publishableKey === "string"
+  && supabaseConfig.publishableKey.length > 0
+  && !supabaseConfig.publishableKey.includes("PASTE_");
+const authClient = window.supabase && authConfigReady
+  ? window.supabase.createClient(supabaseConfig.url, supabaseConfig.publishableKey)
+  : null;
+let session = null;
 let booted = false;
 const initials = (n) => (n || "?").split(/[\s.@_-]+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join("");
 function paintMe() {
@@ -43,6 +53,11 @@ function paintMe() {
   $("#meName").textContent = n; $("#meAv").textContent = initials(n);
 }
 function gateMsg(t) { const m = $("#gMsg"); m.textContent = t; m.hidden = false; }
+function resetMsg(t) { const m = $("#gResetMsg"); m.textContent = t; m.hidden = false; }
+function authSetupMessage() {
+  if (!window.supabase) return "Supabase couldn't load. Check your connection and reload.";
+  return "Add your Supabase project URL and publishable key to supabase-config.js.";
+}
 let pendingFresh = false;
 function afterSignIn(fresh) {
   if (booted) { syncAccess(); render(); }
@@ -52,28 +67,116 @@ function afterSignIn(fresh) {
   let seen = false; try { seen = sessionStorage.getItem("vig.tourShown") === "1"; } catch {}
   if (fresh || !seen) { try { sessionStorage.setItem("vig.tourShown", "1"); } catch {} showTour(0); }
 }
-function signIn(sess, keep) {
-  session = sess;
-  try { sessionStorage.setItem("tenetra.session", JSON.stringify(sess)); } catch {}
-  if (keep) lsSet("tenetra.session", sess);
-  if (booted) afterSignIn(true); else { pendingFresh = true; document.body.classList.remove("signedout"); paintMe(); }
+function appSession(authSession) {
+  const u = authSession && authSession.user;
+  if (!u) return null;
+  const email = u.email || "";
+  const name = u.user_metadata && (u.user_metadata.full_name || u.user_metadata.name)
+    || email.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return { id: u.id, email, name, at: u.last_sign_in_at || new Date().toISOString() };
 }
-if (session) { document.body.classList.remove("signedout"); paintMe(); }
-$("#gForm").addEventListener("submit", (e) => {
+function setAuthSession(authSession, fresh) {
+  session = appSession(authSession);
+  if (!session) {
+    role = "business";
+    closeModal();
+    document.body.classList.add("signedout");
+    if (booted) { location.hash = "home"; syncAccess(); render(); }
+    return;
+  }
+  if (booted) afterSignIn(fresh);
+  else if (fresh) pendingFresh = true;
+}
+function showResetForm() {
+  document.body.classList.add("signedout");
+  $("#gForm").hidden = true;
+  $("#gResetForm").hidden = false;
+  $("#gResetMsg").hidden = true;
+  $("#gNewPw").focus();
+}
+function showSignInForm() {
+  $("#gResetForm").hidden = true;
+  $("#gForm").hidden = false;
+  $("#gNewPw").value = "";
+  $("#gEmail").focus();
+}
+if (authClient) authClient.auth.onAuthStateChange((event, authSession) => {
+  if (event === "PASSWORD_RECOVERY") { showResetForm(); return; }
+  setAuthSession(authSession, event === "SIGNED_IN");
+});
+$("#gForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const em = $("#gEmail").value.trim(), pw = $("#gPw").value;
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) { gateMsg("Enter your work email, for example name@yourbank.com."); return $("#gEmail").focus(); }
   if (!pw) { gateMsg("Enter your password."); return $("#gPw").focus(); }
-  $("#gPw").value = ""; $("#gMsg").hidden = true;
-  signIn({ email: em, name: em.split("@")[0].replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), at: new Date().toISOString() }, $("#gKeep").checked);
+  if (!authClient) return gateMsg(authSetupMessage());
+  const submit = $("#gForm button[type=submit]");
+  submit.disabled = true; $("#gMsg").hidden = true;
+  try {
+    const { error } = await authClient.auth.signInWithPassword({ email: em, password: pw });
+    $("#gPw").value = "";
+    if (error) gateMsg(error.message);
+  } catch (error) {
+    gateMsg(error && error.message ? error.message : "Couldn't connect to Supabase. Check your connection and try again.");
+  } finally { submit.disabled = false; }
 });
 document.querySelectorAll("[data-sso]").forEach((b) => b.addEventListener("click", () => gateMsg(b.dataset.sso + " single sign-on is set up for each organisation in the hosted version. For now, sign in with your work email.")));
-$("#gForgot").addEventListener("click", () => gateMsg("Password resets are handled by your organisation's administrator in the hosted version."));
-$("#gRequest").addEventListener("click", () => gateMsg("Ask your Vigilanza administrator to add you. In the hosted version this sends them a request automatically."));
-$("#gDemo").addEventListener("click", () => signIn({ email: "", name: "Demo visitor", demo: true, at: new Date().toISOString() }, false));
-$("#signOut").addEventListener("click", () => {
-  session = null; role = "business"; try { localStorage.removeItem("tenetra.session"); sessionStorage.removeItem("tenetra.session"); } catch {}
-  closeModal(); location.hash = "home"; document.body.classList.add("signedout"); $("#gEmail").focus();
+$("#gForgot").addEventListener("click", async () => {
+  const email = $("#gEmail").value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { gateMsg("Enter your work email first."); return $("#gEmail").focus(); }
+  if (!authClient) return gateMsg(authSetupMessage());
+  try {
+    const { error } = await authClient.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin });
+    if (error) gateMsg(error.message);
+    else gateMsg("If an account exists for that address, Supabase will send a password reset link.");
+  } catch (error) {
+    gateMsg(error && error.message ? error.message : "Couldn't request a password reset. Try again.");
+  }
+});
+$("#gResetForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const password = $("#gNewPw").value;
+  if (!password) return resetMsg("Enter your new password.");
+  if (!authClient) return resetMsg(authSetupMessage());
+  const submit = $("#gResetForm button[type=submit]");
+  submit.disabled = true; $("#gResetMsg").hidden = true;
+  try {
+    const { error } = await authClient.auth.updateUser({ password });
+    if (error) return resetMsg(error.message);
+    const signedOut = await authClient.auth.signOut();
+    if (signedOut.error) return resetMsg("Password updated, but sign-out failed. Reload the page before signing in again.");
+    showSignInForm();
+    gateMsg("Password updated. Sign in with your new password.");
+  } catch (error) {
+    resetMsg(error && error.message ? error.message : "Couldn't update your password. Try again.");
+  } finally { submit.disabled = false; }
+});
+$("#gResetCancel").addEventListener("click", async () => {
+  if (authClient) {
+    try {
+      const { error } = await authClient.auth.signOut();
+      if (error) return resetMsg(error.message);
+    } catch (error) {
+      return resetMsg(error && error.message ? error.message : "Couldn't leave password reset. Try again.");
+    }
+  }
+  showSignInForm();
+});
+$("#gRequest").addEventListener("click", () => gateMsg("Ask your Vigilanza administrator to invite you."));
+$("#gDemo").addEventListener("click", () => {
+  session = { email: "", name: "Demo visitor", demo: true, at: new Date().toISOString() };
+  if (booted) afterSignIn(true); else { pendingFresh = true; document.body.classList.remove("signedout"); paintMe(); }
+});
+$("#signOut").addEventListener("click", async () => {
+  closeModal();
+  if (session && session.demo) { setAuthSession(null, false); $("#gEmail").focus(); return; }
+  if (!authClient) return toast(authSetupMessage());
+  try {
+    const { error } = await authClient.auth.signOut();
+    if (error) toast("Couldn't sign out: " + error.message);
+  } catch (error) {
+    toast(error && error.message ? "Couldn't sign out: " + error.message : "Couldn't sign out.");
+  }
 });
 
 
@@ -1086,6 +1189,12 @@ window.addEventListener("beforeunload", () => { if (save.a.dirty) flush("a"); if
 /* ======================= boot ======================= */
 (async function boot() {
   $("#role").value = role;
+  if (!authClient) gateMsg(authSetupMessage());
+  else {
+    const { data, error } = await authClient.auth.getSession();
+    if (error) gateMsg("Couldn't restore your Supabase session: " + error.message);
+    else setAuthSession(data.session, false);
+  }
   try { D = await (await fetch("data.json")).json(); }
   catch { $("#app").innerHTML = `<div class="banner">The assessment method couldn't be loaded. Reload the page to try again.</div>`; return; }
   DEF = Eng.defaultMethod(D); M = clone(DEF);
