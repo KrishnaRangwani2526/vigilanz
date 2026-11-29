@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vigilanza</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm, assured enterprise work tool for 1st and 2nd line risk teams; plain words.
+   IDEA: Vigilanza, a bound assessment file with a signed front door; six numbered steps, verdict printed on the cover.
+   PICTURE: the sign-in page's navy brand panel, then the live verdict panel and the inherent-to-residual grid.
+   COLOUR and TYPE: white ground, Vigilanza navy #0e1a33 for brand fields, action blue #2f6bff; red, amber and green carry risk tiers only. Plus Jakarta Sans for titles and figures, Inter for text.
+   LAYOUT: sign-in split screen, then list of assessments, then stepper rail + working column + sticky verdict panel; stacks below 900px. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#0a1222);--ink:light-dark(#0e1a33,#e8edf6);--mute:light-dark(#55607a,#9aa6bd);
+ --panel:light-dark(#f4f6fb,#111c31);--panel2:light-dark(#e9edf6,#1a2742);--line:light-dark(#dfe4ee,#26344f);
+ --brand:#0e1a33;--brand2:#16264a;
+ --acc:light-dark(#2f6bff,#5a8bff);--acc-ink:light-dark(#2457d6,#8fb0ff);--acc-soft:light-dark(#eef3ff,#14213f);
+ --low:light-dark(#2f7a4f,#6fc596);--med:light-dark(#a86b00,#e8b84a);--high:light-dark(#c4372a,#ff7a6b);--crit:light-dark(#7a1408,#ff9c85);
+ --low-bg:light-dark(#e6f2ea,#15291d);--med-bg:light-dark(#fbf1d9,#2e2410);--high-bg:light-dark(#fde5e2,#3a1714);--crit-bg:light-dark(#f6d3cc,#4a120a);
+ --ok:light-dark(#2f7a4f,#6fc596);--warn:light-dark(#a86b00,#e8b84a);
+ --r:10px;--shadow:0 1px 2px rgb(0 0 0/.06),0 4px 18px rgb(0 0 0/.06)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-padding-top:80px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.fig-num{font-family:"Plus Jakarta Sans",Inter,sans-serif;font-weight:700;letter-spacing:-.02em;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.4vw,48px)}h2{font-size:30px}h3{font-size:21px;font-weight:700}
+p{margin:.4em 0}a{color:var(--acc-ink)}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.small{font-size:14px}.mute{color:var(--mute)}.nowrap{white-space:nowrap}
+.top{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line)}
+.top-in{max-width:1320px;margin:auto;display:flex;align-items:center;gap:12px;padding:10px max(3vw,14px);flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;font-family:"Plus Jakarta Sans",Inter,sans-serif;font-weight:800;font-size:22px;text-decoration:none;color:var(--ink)}
+.mark{width:30px;height:30px;display:grid;place-items:center;color:var(--ink)}
+.nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+.nav a,.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);text-decoration:none;color:var(--ink);font-weight:600;font-size:15px}
+.nav a{border-color:transparent}.nav a[aria-current=page]{background:var(--panel2)}
+.btn:hover,.nav a:hover{background:var(--panel)}
+.btn.pri{background:var(--brand);color:#fff;border-color:var(--brand)}
+.btn.pri:hover{opacity:.9}
+.btn.acc{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.danger{color:var(--high);border-color:var(--high)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.sm{min-height:36px;padding:0 12px;font-size:14px}
+.role{display:flex;align-items:center;gap:6px;font-size:14px}
+.role select{min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:0 8px;font-size:14px}
+.wrap{max-width:1320px;margin:auto;padding:24px max(3vw,14px) 80px}
+.banner{border-radius:var(--r);padding:12px 16px;background:var(--med-bg);color:var(--ink);margin-bottom:16px;font-size:15px}
+.banner.info{background:var(--panel)}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:18px}
+.panel{background:var(--panel);border-radius:var(--r);padding:18px}
+.grid{display:grid;gap:16px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:99px;font-size:13px;font-weight:600;background:var(--panel2);white-space:nowrap}
+.t-Low{background:var(--low-bg);color:var(--low)}.t-Medium{background:var(--med-bg);color:var(--med)}
+.t-High{background:var(--high-bg);color:var(--high)}.t-Critical{background:var(--crit-bg);color:var(--crit)}
+.dot{width:9px;height:9px;border-radius:50%;background:currentColor;display:inline-block}
+.st-Draft{background:var(--panel2)}.st-Ready-for-testing,.st-Ready-for-review{background:var(--med-bg);color:var(--med)}
+.st-Approved{background:var(--low-bg);color:var(--low)}.st-Returned{background:var(--high-bg);color:var(--high)}
+/* home */
+.hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;align-items:stretch;margin-bottom:28px}
+.hero-pic{background:var(--brand);color:#fff;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:10px;justify-content:center;overflow:hidden;position:relative}
+.flow{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;position:relative}
+.flow div{background:var(--brand2);border:1px solid #243a6b;border-radius:8px;padding:10px 8px;min-height:92px;display:flex;flex-direction:column;gap:4px}
+.flow b{font-family:"Plus Jakarta Sans",Inter,sans-serif;font-size:24px;line-height:1;color:#fff}
+.flow span{font-size:13px;line-height:1.25}
+.lead{font-size:18px;max-width:60ch}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:8px 0 14px}
+.toolbar input,.toolbar select{min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 12px;background:var(--bg);font-size:16px}
+.toolbar input{flex:1 1 220px}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:10px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td.num,th.num{text-align:right}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--panel)}
+.bar{height:8px;border-radius:9px;background:var(--panel2);overflow:hidden;min-width:80px}
+.bar i{display:block;height:100%;background:var(--ink)}
+.empty{text-align:center;padding:40px 16px}
+/* assessment layout */
+.ahead{display:flex;gap:14px;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;margin-bottom:18px}
+.ahead h1{font-size:clamp(28px,3.4vw,40px)}
+.alay{display:grid;grid-template-columns:230px minmax(0,1fr) 300px;gap:22px;align-items:start}
+.rail{position:sticky;top:78px;display:flex;flex-direction:column;gap:4px}
+.rail a{display:grid;grid-template-columns:34px minmax(0,1fr);gap:8px;align-items:center;padding:8px 10px;border-radius:9px;text-decoration:none;color:var(--ink);min-height:52px}
+.rail a:hover{background:var(--panel)}
+.rail a[aria-current=step]{background:var(--panel2)}
+.rail .n{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--line);font-weight:700;font-size:14px}
+.rail a.done .n{background:var(--brand);color:#fff;border-color:var(--brand)}
+.rail a[aria-current=step] .n{border-color:var(--acc)}
+.rail .t{font-weight:600;font-size:15px;line-height:1.2}.rail .s{font-size:12.5px;color:var(--mute)}
+.rail .who{font-size:12px;color:var(--acc-ink);font-weight:600}
+.side{position:sticky;top:78px;display:flex;flex-direction:column;gap:14px}
+.verdict{background:var(--brand);color:#fff;border-radius:14px;padding:18px}
+.verdict .lbl{font-size:13px;opacity:.75}
+.verdict .big{font-family:"Plus Jakarta Sans",Inter,sans-serif;font-weight:800;font-size:38px;line-height:1}
+.verdict .row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid rgb(255 255 255/.16);font-size:14px}
+.verdict .row b{text-align:right}
+.verdict .tierword.Low{color:#8ee0b0}
+.verdict .tierword.Medium{color:#f4c862}.verdict .tierword.High{color:#ff9a8a}.verdict .tierword.Critical{color:#ffc2b8}
+.about{border-left:4px solid var(--acc);background:var(--acc-soft);border-radius:0 var(--r) var(--r) 0;padding:14px 16px;margin-bottom:18px}
+.about summary{cursor:pointer;font-weight:700;list-style:none;display:flex;justify-content:space-between;gap:10px;min-height:28px;align-items:center}
+.about summary::-webkit-details-marker{display:none}
+.about summary::after{content:"Hide";font-weight:600;font-size:14px;color:var(--acc-ink)}
+.about:not([open]) summary::after{content:"Show"}
+.about ul{margin:.4em 0;padding-left:1.2em}
+.sec-h{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin:26px 0 10px}
+.sec-h:first-child{margin-top:0}
+.q{border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:12px;background:var(--bg)}
+.q.bad{border-color:var(--line)}.q.okq{border-left:4px solid var(--ok)}
+.q-h{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.q-id{font-weight:700;color:var(--mute);font-size:14px;min-width:34px}
+.q-t{font-weight:600;font-size:17px;flex:1}
+.q-meta{font-size:13px;color:var(--mute);margin:2px 0 10px 44px}
+.opts{display:grid;gap:6px;margin-left:44px}
+.opt{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:10px 12px;cursor:pointer;min-height:48px}
+.opt:hover{background:var(--panel)}
+.opt.on{border-color:var(--ink);background:var(--panel);box-shadow:inset 0 0 0 1px var(--ink)}
+.opt input{width:20px;height:20px;margin:0;accent-color:var(--acc)}
+.opt .sc{font-size:12px;font-weight:700;color:var(--mute);white-space:nowrap}
+.why{margin:10px 0 0 44px;font-size:14px}
+.why summary{cursor:pointer;color:var(--acc-ink);font-weight:600;min-height:32px;display:flex;align-items:center}
+.why blockquote{margin:6px 0;padding:8px 12px;border-left:3px solid var(--line);color:var(--mute);font-style:italic}
+.note{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--bg);font-size:16px;resize:vertical}
+.notewrap{margin:10px 0 0 44px}
+.field{display:grid;gap:4px}
+.field label{font-weight:600;font-size:14px}
+.field .hint{font-size:13px;color:var(--mute)}
+.field input,.field select,.field textarea{min-height:44px;border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--bg);font-size:16px}
+.form2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;flex-wrap:wrap}
+.seg button{min-height:42px;padding:0 14px;border:0;border-right:1px solid var(--line);background:var(--bg);font-weight:600;font-size:15px}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.tabs button{min-height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line);background:var(--bg);font-weight:600}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+.kpi{background:var(--panel);border-radius:var(--r);padding:14px}
+.kpi .fig-num{font-size:34px}
+.kpi .l{font-size:13px;color:var(--mute)}
+.matrix{display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));gap:4px;font-size:13px}
+.matrix div{padding:8px 4px;text-align:center;border-radius:6px}
+.matrix .c{min-height:56px;display:flex;flex-direction:column;justify-content:center;gap:2px;font-weight:600}
+.matrix .c b{font-family:"Plus Jakarta Sans",Inter,sans-serif;font-size:24px}
+.matrix .ax{color:var(--mute);font-weight:600}
+.ctl{border:1px solid var(--line);border-radius:var(--r);margin-bottom:8px;background:var(--bg)}
+.ctl-h{display:grid;grid-template-columns:minmax(0,130px) minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 14px;cursor:pointer;width:100%;background:none;border:0;text-align:left;min-height:56px}
+.ctl-h:hover{background:var(--panel)}
+.ctl-id{font-weight:700;font-size:14px}
+.ctl-req{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:15px}
+.ctl-b{padding:4px 16px 16px;border-top:1px solid var(--line)}
+.steps{white-space:pre-line;background:var(--panel);border-radius:8px;padding:12px;font-size:15px}
+.r-Effective{background:var(--low-bg);color:var(--low)}.r-Largely-Effective{background:var(--low-bg);color:var(--low)}
+.r-Partially-Effective{background:var(--med-bg);color:var(--med)}.r-Not-Effective{background:var(--high-bg);color:var(--high)}
+.r-Not-Tested{background:var(--panel2);color:var(--mute)}.r-Not-Applicable,.r-Out-of-scope,.r-Pending{background:var(--panel2);color:var(--mute)}
+.hist{list-style:none;padding:0;margin:0}
+.hist li{padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.modal{position:fixed;inset:0;background:rgb(0 0 0/.5);z-index:50;display:grid;place-items:center;padding:16px}
+.modal>div{background:var(--bg);border-radius:14px;max-width:620px;width:100%;padding:26px;box-shadow:var(--shadow);max-height:92vh;overflow:auto}
+.tour-dots{display:flex;gap:6px}.tour-dots i{width:8px;height:8px;border-radius:50%;background:var(--line)}.tour-dots i.on{background:var(--acc)}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:99px;z-index:60;font-size:15px;max-width:92vw}
+.saving{font-size:13px;color:var(--mute)}
+.scroll{overflow-x:auto}
+.dl{display:grid;grid-template-columns:minmax(0,220px) minmax(0,1fr);gap:6px 16px;margin:0}
+.dl dt{font-weight:700}.dl dd{margin:0}
+.loading{padding:60px 0;text-align:center;color:var(--mute)}
+
+/* sign-in */
+.who-me{display:flex;align-items:center;gap:8px;font-size:14px}
+.avatar{width:32px;height:32px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+body.signedout .top,body.signedout #app{display:none}
+#gate{display:none}
+body.signedout #gate{display:grid}
+#gate{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);min-height:100svh}
+.g-brand{background:var(--brand);color:#fff;padding:clamp(28px,4vw,56px);display:flex;flex-direction:column;gap:28px;position:relative;overflow:hidden}
+.g-brand::after{content:"";position:absolute;right:-180px;bottom:-180px;width:520px;height:520px;border-radius:50%;background:radial-gradient(circle,#1d3366 0,transparent 68%);pointer-events:none}
+.g-lock{display:flex;align-items:center;gap:12px;font-family:"Plus Jakarta Sans",Inter,sans-serif;font-weight:800;font-size:28px;letter-spacing:-.02em}
+.g-brand h1{color:#fff;max-width:15ch}
+.g-brand .lead{color:#b9c6e4;margin:0;max-width:52ch}
+.g-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;position:relative;z-index:1}
+.g-steps li{background:var(--brand2);border:1px solid #243a6b;border-radius:10px;padding:12px 10px;min-height:96px;display:flex;flex-direction:column;gap:6px;font-size:13.5px;line-height:1.25;color:#dbe3f4}
+.g-steps b{font-family:"Plus Jakarta Sans",Inter,sans-serif;font-size:22px;color:#fff}
+.g-proof{list-style:none;margin:auto 0 0;padding:0;display:grid;gap:12px;position:relative;z-index:1}
+.g-proof li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;color:#dbe3f4;font-size:15px}
+.g-proof svg{margin-top:3px}
+.g-sign{display:flex;flex-direction:column;justify-content:center;padding:clamp(28px,4vw,56px);background:var(--bg)}
+.g-form{width:100%;max-width:400px;margin:0 auto;display:grid;gap:14px}
+.g-form h2{font-size:30px}
+.g-form .sub{color:var(--mute);margin:-6px 0 6px}
+.sso{display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-weight:600;font-size:15px}
+.sso:hover{background:var(--panel)}
+.or{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;color:var(--mute);font-size:13px}
+.or::before,.or::after{content:"";height:1px;background:var(--line)}
+.g-row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:14px}
+.g-row label{display:flex;gap:8px;align-items:center}
+.g-go{min-height:48px;border:0;border-radius:10px;background:var(--acc);color:#fff;font-weight:600;font-size:16px}
+.g-go:hover{filter:brightness(1.07)}
+.g-msg{font-size:14px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0}
+.g-alt{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:16px;font-size:15px}
+.g-alt button{background:none;border:0;padding:0;color:var(--acc-ink);font-weight:600;text-decoration:underline;font-size:15px}
+.g-foot{margin-top:24px;display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--mute);justify-content:center;text-align:center}
+@media(max-width:1000px){.g-steps{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:860px){#gate{grid-template-columns:minmax(0,1fr)}.g-sign{order:-1}.g-proof{margin-top:0}.g-steps li{min-height:0}}
+@media(max-width:1180px){.alay{grid-template-columns:210px minmax(0,1fr)}.side{grid-column:1/-1;position:static;order:-1;flex-direction:row;flex-wrap:wrap}.side>*{flex:1 1 280px}}
+@media(max-width:900px){.alay{grid-template-columns:minmax(0,1fr)}.rail{position:static;flex-direction:row;overflow-x:auto;gap:6px}.rail a{flex:none;grid-template-columns:30px auto}.rail .s,.rail .who{display:none}.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.top{position:static}.form2{grid-template-columns:minmax(0,1fr)}.opts,.why,.notewrap,.q-meta{margin-left:0}.flow{grid-template-columns:repeat(3,minmax(0,1fr))}.ctl-h{grid-template-columns:minmax(0,1fr) auto}.ctl-req{grid-column:1/-1;grid-row:2}.dl{grid-template-columns:minmax(0,1fr)}
+ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.ctl-b,.modal>div{animation:rise .18s ease-out}@keyframes rise{from{opacity:0;transform:translateY(6px)}}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body class="signedout">
+<section id="gate" aria-label="Sign in to Vigilanza">
+ <div class="g-brand">
+  <div class="g-lock"><svg width="40" height="40" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2.5 28 6.5V15.5C28 23 22.6 27.8 16 30.5 9.4 27.8 4 23 4 15.5V6.5Z" fill="#fff"/><path d="M9.3 10.5h3.7L16 19.4l3-8.9h3.7L18 24h-4Z" fill="#0e1a33"/></svg>Vigilanza</div>
+  <h1>AI risk assessment you can defend</h1>
+  <p class="lead">Vigilanza assesses every AI use case against the MAS Guidelines on AI Risk Management, from materiality to residual risk, with sign-off recorded at each stage.</p>
+  <ol class="g-steps" aria-label="The six steps"><li><b>1</b>Materiality</li><li><b>2</b>Risk applicability</li><li><b>3</b>Applicable risks</li><li><b>4</b>Inherent risk</li><li><b>5</b>Controls to test</li><li><b>6</b>Residual and sign-off</li></ol>
+  <ul class="g-proof">
+   <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#2f6bff"/><path d="M5 9.2 7.8 12 13 6.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Method follows the v11 AI Risk Control Testing Sheet, question for question</li>
+   <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#2f6bff"/><path d="M5 9.2 7.8 12 13 6.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Every step, hand-off and approval is recorded in the assessment history</li>
+   <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#2f6bff"/><path d="M5 9.2 7.8 12 13 6.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Audit-ready exports to Excel (v11 layout) and PDF</li>
+  </ul>
+ </div>
+ <div class="g-sign">
+  <form class="g-form" id="gForm" novalidate>
+   <h2>Sign in</h2>
+   <p class="sub">Use your organisation account.</p>
+   <button type="button" class="sso" data-sso="Microsoft"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect width="8" height="8" fill="#f25022"/><rect x="10" width="8" height="8" fill="#7fba00"/><rect y="10" width="8" height="8" fill="#00a4ef"/><rect x="10" y="10" width="8" height="8" fill="#ffb900"/></svg>Continue with Microsoft</button>
+   <button type="button" class="sso" data-sso="Okta"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="currentColor" stroke-width="3"/></svg>Continue with Okta</button>
+   <div class="or">or with email</div>
+   <div class="field"><label for="gEmail">Work email</label><input id="gEmail" type="email" autocomplete="username" placeholder="name@yourbank.com"></div>
+   <div class="field"><label for="gPw">Password</label><input id="gPw" type="password" autocomplete="current-password"></div>
+   <div class="g-row"><label><input type="checkbox" id="gKeep" checked> Keep me signed in</label><button type="button" class="btn ghost sm" id="gForgot">Forgot password?</button></div>
+   <button class="g-go" type="submit">Sign in</button>
+   <p class="g-msg" id="gMsg" role="status" hidden></p>
+   <div class="g-alt">
+    <span>New to Vigilanza? <button type="button" id="gRequest">Request access</button></span>
+    <span>Evaluating? <button type="button" id="gDemo">Explore with sample data</button></span>
+   </div>
+   <p class="small mute" style="margin:0">Prototype: sign-in identifies you on this device and is not yet a security control. Your administrator sets your roles. Single sign-on arrives with the hosted version.</p>
+   <div class="g-foot"><span>Vigilanza v1.0</span><span>Privacy</span><span>Terms</span><span>Security</span><span>Aligned to the MAS Guidelines on AI Risk Management. Not affiliated with or endorsed by MAS.</span></div>
+  </form>
+ </div>
+</section>
+
+<header class="top"><div class="top-in">
+ <a class="brand" href="#home"><span class="mark"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2.5 28 6.5V15.5C28 23 22.6 27.8 16 30.5 9.4 27.8 4 23 4 15.5V6.5Z" fill="currentColor"/><path d="M9.3 10.5h3.7L16 19.4l3-8.9h3.7L18 24h-4Z" fill="var(--bg)"/></svg></span>Vigilanza</a>
+ <nav class="nav" aria-label="Main">
+  <a href="#home" data-nav="home">Assessments</a>
+  <a href="#guide" data-nav="guide">How it works</a>
+  <a href="#settings" data-nav="settings">Method</a>
+  <a href="#users" data-nav="users" hidden>Users</a>
+ </nav>
+ <span class="role">Acting as <label id="roleWrap"><select id="role" aria-label="Role you are acting as"><option value="business">Business user</option></select></label><b id="roleOne" class="small"></b></span>
+ <button class="btn sm ghost" id="tourBtn" type="button">Take the tour</button>
+ <span class="who-me"><span class="avatar" id="meAv" aria-hidden="true"></span><span id="meName" class="small"></span><button class="btn sm" id="signOut" type="button">Sign out</button></span>
+</div></header>
+<main class="wrap" id="app"><div class="loading">Loading the assessment method…</div></main>
+<div id="layer"></div>
+<script src="engine.js"></script>
+<script src="exporter.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
