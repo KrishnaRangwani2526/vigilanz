@@ -1,4 +1,4 @@
-/* Assessment engine: the v11 workbook's formulas, rewritten in JavaScript.
+/* Assessment engine: the workbook's formulas, rewritten in JavaScript.
    Each function names the sheet and cells it mirrors. Works in the browser
    (window.AIRMEngine) and in Node (module.exports) for testing. */
 (function (root) {
@@ -124,8 +124,16 @@
   // ---------------- Step 5: Controls_To_Test ----------------
   function step5(D, M, A, risks) {
     const app = Object.fromEntries(risks.map((r) => [r.id, r.applicable]));
-    const res = A.ctrl || {};
+    const res = A.ctrl || {}, prog = A.prog || {};
+    const rate = (design, operating) => design === "Not Applicable" || operating === "Not Applicable" ? "Not Applicable" : design === "Not Effective" ? "Not Effective" : operating === "" || operating === "Not Tested" ? "Not Tested" : operating;
     return D.controls.map((c) => {
+      const track = c.track || "U";
+      if (track === "A") return { id: c.id, track, scope: c.staticScope, inScope: false, inherited: false, applicableCount: 0, design: "", operating: "", rating: "Evidenced", score: null, owner: c.owner };
+      if (track !== "U") {
+        const p = prog[c.id] || {}, rating = rate(p.design || "", p.operating || "");
+        const score = rating in M.effScores ? Number(M.effScores[rating]) : null;
+        return { id: c.id, track, scope: c.staticScope, inScope: false, inherited: true, applicableCount: 0, design: p.design || "", operating: p.operating || "", rating, score, owner: c.owner };
+      }
       let scope = c.staticScope, applicableCount = 0;
       if (!scope) {
         const rows = D.mapping.filter((m) => m.control === c.id);
@@ -143,7 +151,7 @@
       else if (operating === "" || operating === "Not Tested") rating = "Not Tested";
       else rating = operating; // O
       const score = rating in M.effScores ? Number(M.effScores[rating]) : null; // P
-      return { id: c.id, scope, inScope: scope.startsWith("In scope"), applicableCount, design, operating, rating, score, owner: c.owner };
+      return { id: c.id, track, scope, inScope: scope.startsWith("In scope"), inherited: false, applicableCount, design, operating, rating, score, owner: c.owner };
     });
   }
 
@@ -155,7 +163,9 @@
     const rows = risks.map((rk) => {
       const maps = D.mapping.filter((m) => m.risk === rk.id).map((m) => byId[m.control]).filter(Boolean);
       const inScope = maps.filter((c) => c.inScope);
-      const rated = inScope.filter((c) => c.score > 0);
+      // Enterprise and baseline controls are tested once for the bank; their latest rated result feeds in here.
+      const inherited = maps.filter((c) => c.inherited && c.score > 0);
+      const rated = inScope.filter((c) => c.score > 0).concat(inherited);
       const tested = inScope.filter((c) => c.rating !== "Not Tested" && c.rating !== "Not Applicable");
       const avg = rated.length ? round2(rated.reduce((s, c) => s + c.score, 0) / rated.length) : null;
       let eff = "";
@@ -168,7 +178,7 @@
       const reduce = rk.num > 0 ? (bandRow ? Number(bandRow.reduce) : 0) : null;
       const resNum = rk.num > 0 ? Math.max(rk.num === 4 ? floorNum : 1, rk.num - reduce) : 0;
       const residual = resNum > 0 ? TIERS[resNum - 1] : rk.inherent;
-      return { ...rk, linked: inScope.length, rated: rated.length, tested: tested.length, avg, eff, reduce, resNum, residual, controls: inScope.map((c) => c.id) };
+      return { ...rk, linked: inScope.length, inheritedN: inherited.length, inheritedIds: inherited.map((c) => c.id), rated: rated.length, tested: tested.length, avg, eff, reduce, resNum, residual, controls: inScope.map((c) => c.id) };
     });
     const incomplete = rows.some((r) => r.inherent === "Pending" || r.inherent === "Complete Step 1");
     const maxRes = Math.max(0, ...rows.map((r) => r.resNum));
@@ -184,7 +194,7 @@
       const k = (x) => oc.filter((c) => c.rating === x).length;
       return { owner: d.name, inScope: oc.length, Effective: k("Effective"), "Largely Effective": k("Largely Effective"), "Partially Effective": k("Partially Effective"), "Not Effective": k("Not Effective"), "Not Tested": k("Not Tested"), "Not Applicable": k("Not Applicable") };
     });
-    const weak = ctrls.filter((c) => c.rating === "Not Effective" || c.rating === "Partially Effective");
+    const weak = ctrls.filter((c) => c.inScope && (c.rating === "Not Effective" || c.rating === "Partially Effective"));
     return { rows, overall, grid, dims, owners, weak };
   }
 
@@ -203,8 +213,10 @@
       highCrit: risks.filter((r) => r.inherent === "High" || r.inherent === "Critical").length,
       inScope: inScope.length,
       linked: ctrls.filter((c) => c.scope === "In scope: linked to applicable risk").length,
-      baseline: ctrls.filter((c) => c.scope === "In scope: baseline control").length,
-      enterprise: ctrls.filter((c) => c.scope.startsWith("Enterprise")).length,
+      baseline: ctrls.filter((c) => c.scope === "In scope: applies to every use case").length,
+      enterprise: ctrls.filter((c) => c.track === "E").length,
+      programme: ctrls.filter((c) => c.inherited).length,
+      evidenced: ctrls.filter((c) => c.track === "A").length,
       outScope: ctrls.filter((c) => c.scope.startsWith("Out")).length,
       pendingScope: ctrls.filter((c) => c.scope.startsWith("Pending")).length,
       tested: inScope.filter((c) => c.rating !== "Not Tested").length,

@@ -8,7 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
 <style>
 /* VOICE: calm, assured enterprise work tool for 1st and 2nd line risk teams; plain words.
-   IDEA: Vigilanza, a bound assessment file with a signed front door; six numbered steps, verdict printed on the cover.
+   IDEA: Vigilanza, a bound assessment file with a signed front door; five numbered steps, verdict printed on the cover.
    PICTURE: the sign-in page's navy brand panel, then the live verdict panel and the inherent-to-residual grid.
    COLOUR and TYPE: white ground, Vigilanza navy #0e1a33 for brand fields, action blue #2f6bff; red, amber and green carry risk tiers only. Plus Jakarta Sans for titles and figures, Inter for text.
    LAYOUT: sign-in split screen, then list of assessments, then stepper rail + working column + sticky verdict panel; stacks below 900px. */
@@ -65,7 +65,7 @@ button{cursor:pointer}
 /* home */
 .hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;align-items:stretch;margin-bottom:28px}
 .hero-pic{background:var(--brand);color:#fff;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:10px;justify-content:center;overflow:hidden;position:relative}
-.flow{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;position:relative}
+.flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;position:relative}
 .flow div{background:var(--brand2);border:1px solid #243a6b;border-radius:8px;padding:10px 8px;min-height:92px;display:flex;flex-direction:column;gap:4px}
 .flow b{font-family:"Plus Jakarta Sans",Inter,sans-serif;font-size:24px;line-height:1;color:#fff}
 .flow span{font-size:13px;line-height:1.25}
@@ -123,6 +123,7 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--panel)}
 .opt input{width:20px;height:20px;margin:0;accent-color:var(--acc)}
 .opt .sc{font-size:12px;font-weight:700;color:var(--mute);white-space:nowrap}
 .why{margin:10px 0 0 44px;font-size:14px}
+.prefill{display:inline-flex;align-items:center;gap:6px;margin:0 0 8px;padding:3px 10px;border-radius:99px;background:var(--acc-soft);color:var(--acc-ink);font-size:13px;font-weight:600}
 .why summary{cursor:pointer;color:var(--acc-ink);font-weight:600;min-height:32px;display:flex;align-items:center}
 .why blockquote{margin:6px 0;padding:8px 12px;border-left:3px solid var(--line);color:var(--mute);font-style:italic}
 .note{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--bg);font-size:16px;resize:vertical}
@@ -162,7 +163,15 @@ tr.click{cursor:pointer}tr.click:hover td{background:var(--panel)}
 .hist li{padding:8px 0;border-top:1px solid var(--line);font-size:14px}
 .modal{position:fixed;inset:0;background:rgb(0 0 0/.5);z-index:50;display:grid;place-items:center;padding:16px}
 .modal>div{background:var(--bg);border-radius:14px;max-width:620px;width:100%;padding:26px;box-shadow:var(--shadow);max-height:92vh;overflow:auto}
-.tour-dots{display:flex;gap:6px}.tour-dots i{width:8px;height:8px;border-radius:50%;background:var(--line)}.tour-dots i.on{background:var(--acc)}
+.tour-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.tour-dots{display:flex;gap:4px}.tour-dots button{width:22px;height:22px;border:0;background:none;padding:7px;cursor:pointer;border-radius:50%}.tour-dots button::after{content:"";display:block;width:8px;height:8px;border-radius:50%;background:var(--line)}.tour-dots button.on::after{background:var(--acc);transform:scale(1.25)}
+.tour-ic{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:12px;background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--acc)}
+.tour-k{margin:12px 0 2px;font-size:.78rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--acc)}
+.tour h2{margin:0 0 6px}
+.tour-b{margin:12px 0 0;padding-left:1.2em}.tour-b li{margin:6px 0}
+.tour-steps{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px}.tour-steps li{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 12px}.tour-steps b{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--acc);color:#fff;font-size:.85rem;flex:none}.tour-steps span{display:flex;flex-direction:column}.tour-steps small{color:var(--mute,#667085)}
+.tour-roles{list-style:none;margin:14px 0 8px;padding:0;display:grid;gap:8px}.tour-roles li{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}.tour-roles li.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 6%,transparent)}
+.tour-go{display:grid;gap:8px;margin-top:14px}.tour-go button{text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:12px 14px;cursor:pointer;display:flex;flex-direction:column;gap:2px;font:inherit;color:inherit}.tour-go button:hover,.tour-go button:focus-visible{border-color:var(--acc)}.tour-go button.pri{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 8%,transparent)}.tour-go span{font-size:.88rem;opacity:.75}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:99px;z-index:60;font-size:15px;max-width:92vw}
 .saving{font-size:13px;color:var(--mute)}
 .scroll{overflow-x:auto}
@@ -182,7 +191,7 @@ body.signedout #gate{display:grid}
 .g-lock{display:flex;align-items:center;gap:12px;font-family:"Plus Jakarta Sans",Inter,sans-serif;font-weight:800;font-size:28px;letter-spacing:-.02em}
 .g-brand h1{color:#fff;max-width:15ch}
 .g-brand .lead{color:#b9c6e4;margin:0;max-width:52ch}
-.g-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;position:relative;z-index:1}
+.g-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;position:relative;z-index:1}
 .g-steps li{background:var(--brand2);border:1px solid #243a6b;border-radius:10px;padding:12px 10px;min-height:96px;display:flex;flex-direction:column;gap:6px;font-size:13.5px;line-height:1.25;color:#dbe3f4}
 .g-steps b{font-family:"Plus Jakarta Sans",Inter,sans-serif;font-size:22px;color:#fff}
 .g-proof{list-style:none;margin:auto 0 0;padding:0;display:grid;gap:12px;position:relative;z-index:1}
@@ -220,11 +229,11 @@ body.signedout #gate{display:grid}
   <div class="g-lock"><svg width="40" height="40" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2.5 28 6.5V15.5C28 23 22.6 27.8 16 30.5 9.4 27.8 4 23 4 15.5V6.5Z" fill="#fff"/><path d="M9.3 10.5h3.7L16 19.4l3-8.9h3.7L18 24h-4Z" fill="#0e1a33"/></svg>Vigilanza</div>
   <h1>AI risk assessment you can defend</h1>
   <p class="lead">Vigilanza assesses every AI use case against the MAS Guidelines on AI Risk Management, from materiality to residual risk, with sign-off recorded at each stage.</p>
-  <ol class="g-steps" aria-label="The six steps"><li><b>1</b>Materiality</li><li><b>2</b>Risk applicability</li><li><b>3</b>Applicable risks</li><li><b>4</b>Inherent risk</li><li><b>5</b>Controls to test</li><li><b>6</b>Residual and sign-off</li></ol>
+  <ol class="g-steps" aria-label="The five steps"><li><b>1</b>Materiality</li><li><b>2</b>Risk applicability</li><li><b>3</b>Applicable and inherent risks</li><li><b>4</b>Controls to test</li><li><b>5</b>Residual and sign-off</li></ol>
   <ul class="g-proof">
-   <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#2f6bff"/><path d="M5 9.2 7.8 12 13 6.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Method follows the v11 AI Risk Control Testing Sheet, question for question</li>
+   <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#2f6bff"/><path d="M5 9.2 7.8 12 13 6.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Method follows the AI Risk Control Testing Sheet, question for question</li>
    <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#2f6bff"/><path d="M5 9.2 7.8 12 13 6.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Every step, hand-off and approval is recorded in the assessment history</li>
-   <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#2f6bff"/><path d="M5 9.2 7.8 12 13 6.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Audit-ready exports to Excel (v11 layout) and PDF</li>
+   <li><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#2f6bff"/><path d="M5 9.2 7.8 12 13 6.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Audit-ready exports to Excel and PDF</li>
   </ul>
  </div>
  <div class="g-sign">
@@ -255,6 +264,7 @@ body.signedout #gate{display:grid}
   <a href="#home" data-nav="home">Assessments</a>
   <a href="#guide" data-nav="guide">How it works</a>
   <a href="#settings" data-nav="settings">Method</a>
+  <a href="#programme" data-nav="programme">Bank controls</a>
   <a href="#users" data-nav="users" hidden>Users</a>
  </nav>
  <span class="role">Acting as <label id="roleWrap"><select id="role" aria-label="Role you are acting as"><option value="business">Business user</option></select></label><b id="roleOne" class="small"></b></span>

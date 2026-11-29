@@ -20,17 +20,16 @@ const timeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => 
 const RATINGS = ["Effective", "Largely Effective", "Partially Effective", "Not Effective", "Not Applicable", "Not Tested"];
 const ROLES = {
   business: { name: "Business user", steps: [0, 1, 2], does: "Describes the AI use case and answers the Step 1 and Step 2 questions." },
-  tester: { name: "Control tester", steps: [5], does: "Tests each in-scope control in Step 5 and records the results and evidence." },
+  tester: { name: "Control tester", steps: [5], does: "Tests the use-case controls in Step 4 and the bank-level controls, and records the results and evidence." },
   reviewer: { name: "Reviewer (2nd line)", steps: [3, 4, 6], does: "Checks the risks and residual rating, confirms risk appetite and approves or returns the assessment." },
 };
 const STEPS = [
-  { n: 0, t: "Use case details", s: "Name, owner, ID" },
-  { n: 1, t: "Materiality", s: "21 questions" },
-  { n: 2, t: "Risk applicability", s: "31 questions" },
-  { n: 3, t: "Applicable risks", s: "No input needed" },
-  { n: 4, t: "Inherent risk", s: "No input needed" },
-  { n: 5, t: "Control testing", s: "Rate each control" },
-  { n: 6, t: "Residual and sign-off", s: "Result and approval" },
+  { n: 0, d: "i", t: "Use case details", s: "Name, owner, ID" },
+  { n: 1, d: 1, t: "Materiality", s: "21 questions" },
+  { n: 2, d: 2, t: "Risk applicability", s: "31 questions" },
+  { n: 3, d: 3, t: "Applicable and inherent risks", s: "No input needed" },
+  { n: 5, d: 4, t: "Control testing", s: "Rate each control" },
+  { n: 6, d: 5, t: "Residual and sign-off", s: "Result and approval" },
 ];
 const STATUS = ["Draft", "Ready for testing", "Ready for review", "Returned", "Approved"];
 
@@ -49,10 +48,9 @@ function afterSignIn(fresh) {
   if (booted) { syncAccess(); render(); }
   if (fresh && session && session.demo && !listLoaded) return setTimeout(() => afterSignIn(true), 300);
   document.body.classList.remove("signedout"); paintMe();
-  if (session && session.demo && fresh) {
-    const s = list.find((x) => x.data && x.data.sample);
-    if (s) location.hash = s.id + "-s0"; else { const [a, c] = sampleAssessment(); createAssessment(a, c); }
-  } else if (!lsGet("airm.toured", 0)) showTour(0);
+  // Every sign-in (and each new browser session) starts with the tour.
+  let seen = false; try { seen = sessionStorage.getItem("vig.tourShown") === "1"; } catch {}
+  if (fresh || !seen) { try { sessionStorage.setItem("vig.tourShown", "1"); } catch {} showTour(0); }
 }
 function signIn(sess, keep) {
   session = sess;
@@ -99,7 +97,8 @@ const isAdmin = () => !!session && canEdit && (session.demo || !hasDir() || !!(m
 const actorId = () => (session && session.demo ? "demo-" + role : lc(session && session.email));
 const actorName = () => (session && session.demo ? "Demo " + ROLES[role].name.toLowerCase() : (myEntry() || {}).name || (session && session.name) || "Unknown");
 const actor = () => ({ id: actorId(), name: actorName(), at: new Date().toISOString() });
-const methodVersion = () => "v11." + ((methodCfg && methodCfg.version) || 0);
+const methodVersion = () => "v1." + ((methodCfg && methodCfg.version) || 0);
+const vlabel = (s) => String(s || "").replace(/^v11\./, "v1.");
 function syncAccess() {
   const roles = myRoles();
   if (session && !roles.includes(role)) role = roles[0] || "business";
@@ -187,13 +186,103 @@ async function saveDir(next, what) {
   catch (e) { toast(e && e.code === "invalid_argument" ? "Only administrators can change users." : "Couldn't save the change."); return false; }
 }
 
+
+/* ======================= bank-level (programme) controls ======================= */
+let prog = { ctrl: {}, audit: [] };
+const progSave = { t: 0, dirty: false, busy: false };
+const progFor = (a) => (a && a.status === "Approved" && a.progSnapshot ? a.progSnapshot : (prog && prog.ctrl) || {});
+const TRACKS = { E: ["Enterprise controls", "Tested once for the whole bank: governance, policies, frameworks, standards and programmes."], C: ["Baseline controls", "Common processes that run the same way for every AI use case, so they are tested once at programme level."], A: ["Evidenced by assessments", "Controls that completing a Vigilanza assessment itself satisfies, such as identifying the use case and assessing its risk materiality."] };
+const EVIDENCED_BY = {
+  "AIRM-2.2(b)-D1": "Step 3 calibrates the applicable risks and Step 4 selects the controls to test from the use case's risk materiality.",
+  "AIRM-FN12": "Steps 2 to 4 decide which life cycle controls apply to the use case and how deeply they are tested.",
+  "AIRM-4.3-D1": "Creating the assessment records the use case and reports it to the designated control function.",
+  "AIRM-4.7-D1": "Use case details (name, inventory ID, owner, third-party status) and the assessment results are kept with each assessment.",
+  "AIRM-4.10-D1": "Step 1 applies the bank's materiality methodology to the use case.",
+  "AIRM-FN26": "Step 2 asks about dependencies on other AI systems or models.",
+  "AIRM-4.11": "Steps 1 to 5 assess inherent and residual risk materiality; Step 5 records risk appetite and the next review date.",
+  "AIRM-4.11-D1": "Step 5 records residual risk, the risk appetite decision and the next review date before approval.",
+  "AIRM-4.12(a)": "Step 1 Impact questions.",
+  "AIRM-4.12(b)": "Step 1 Complexity questions.",
+  "AIRM-4.12(c)": "Step 1 Reliance questions.",
+  "AIRM-4.13-D1": "The business user completes Steps 1 and 2 and sends the assessment for testing, recorded in the history.",
+  "AIRM-5.2": "The assessment scales testing depth to materiality and records residual risk against appetite.",
+  "AIRM-5.11-D1": "Step 5 records whether residual risk is within the bank's risk appetite and who approved it.",
+};
+function progTouch() {
+  progSave.dirty = true; clearTimeout(progSave.t);
+  progSave.t = setTimeout(async () => {
+    if (progSave.busy) return progTouch();
+    progSave.busy = true; progSave.dirty = false;
+    try { prog.updatedAt = new Date().toISOString(); await Store.set("programme/controls", prog); toast("Saved."); }
+    catch (e) { toast(e && e.code === "invalid_argument" ? "Your access doesn't allow saving bank-level results." : "Couldn't save. Retrying…"); progSave.dirty = true; }
+    finally { progSave.busy = false; }
+  }, 700);
+}
+function progAudit(id, f, from, to) {
+  const L = (prog.audit ||= []), now = Date.now(), field = ctrlLabel(id, f), last = L[L.length - 1];
+  if (last && last.field === field && last.by === actorId() && now - Date.parse(last.at) < 60000) { last.to = String(to || ""); last.at = new Date(now).toISOString(); return; }
+  if (String(from || "") === String(to || "")) return;
+  L.push({ at: new Date(now).toISOString(), by: actorId(), byName: actorName(), role, field, from: String(from || "").slice(0, 300), to: String(to || "").slice(0, 300) });
+  if (L.length > 3000) L.splice(0, L.length - 3000);
+}
+const masBlock = (x) => `<details class="why" style="margin-left:0"><summary>MAS AIRMG paragraph ${esc(x.ref)}: source text</summary><blockquote>${esc(x.mas)}</blockquote></details>`;
+// One control card, used by the assessment (kind "c") and by bank-level testing (kind "p")
+function ctlCard(c, x, r, open, locked, kind, extraDl) {
+  const b = kind === "p" ? "pbind" : "cbind", tx = kind === "p" ? "ptext" : "ctext", k = kind + "_" + cls(c.id);
+  const sel = (field, val) => `<select id="${field}_${k}" data-${b}="${esc(c.id)}|${field}" ${dis(locked)}><option value="">Not recorded</option>${RATINGS.map((o) => `<option ${val === o ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+  return `<div class="ctl" id="ctl_${cls(c.id)}"><button type="button" class="ctl-h" data-act="${kind === "p" ? "toggleP" : "toggleC"}" data-id="${esc(c.id)}" aria-expanded="${open}"><span><span class="ctl-id">${esc(c.id)}</span><br><span class="small mute">${esc(x.owner)}</span></span><span class="ctl-req">${esc(x.stmt)}</span>${rateChip(c.rating)}</button>
+    ${open ? `<div class="ctl-b"><p><b>${esc(x.stmt)}</b></p>${masBlock(x)}
+      <dl class="dl small" style="margin-top:10px">${extraDl || ""}<dt>Control level</dt><dd>${esc(x.level)} · applies to ${esc(x.appliesTo)}</dd><dt>Life cycle</dt><dd>${esc(x.stages)}</dd><dt>MAS reference</dt><dd>Paragraph ${esc(x.ref)} (${esc(x.type.toLowerCase())})</dd></dl>
+      <h3 style="margin:14px 0 6px">Test steps</h3><div class="steps">${esc(x.steps)}</div>
+      <div class="form2" style="margin-top:14px">
+        <div class="field"><label for="design_${k}">Design effectiveness</label>${sel("design", r.design)}<span class="hint">${esc(D.method.effMeaning[r.design] || "Is the control designed to address the risk?")}</span></div>
+        <div class="field"><label for="operating_${k}">Operating effectiveness</label>${sel("operating", r.operating)}<span class="hint">${esc(D.method.effMeaning[r.operating] || "Did it work in practice over the period tested?")}</span></div>
+        <div class="field"><label for="reviewer_${k}">Tested by</label><input id="reviewer_${k}" data-${tx}="${esc(c.id)}|reviewer" value="${esc(r.reviewer)}" ${dis(locked)}></div>
+        <div class="field"><label for="date_${k}">Date tested</label><input type="date" id="date_${k}" data-${tx}="${esc(c.id)}|date" value="${esc(r.date)}" ${dis(locked)}></div>
+        <div class="field" style="grid-column:1/-1"><label for="evidence_${k}">Evidence and comments</label><span class="hint">What you looked at: documents, samples, system screens, interviews.</span><textarea class="note" rows="2" id="evidence_${k}" data-${tx}="${esc(c.id)}|evidence" ${dis(locked)}>${esc(r.evidence)}</textarea></div>
+        <div class="field" style="grid-column:1/-1"><label for="link_${k}">Evidence link</label><span class="hint">A link to where the evidence is stored, for example SharePoint.</span><input type="url" id="link_${k}" placeholder="https://" data-${tx}="${esc(c.id)}|link" value="${esc(r.link)}" ${dis(locked)}>${/^https:\/\//.test(r.link || "") ? `<a class="small" href="${esc(r.link)}" target="_blank" rel="noopener">Open evidence link</a>` : ""}</div>
+        <div class="field" style="grid-column:1/-1"><label for="finding_${k}">Finding and remediation</label><span class="hint">If the control is not fully effective: what is wrong, the fix, the owner and the due date.</span><textarea class="note" rows="2" id="finding_${k}" data-${tx}="${esc(c.id)}|finding" ${dis(locked)}>${esc(r.finding)}</textarea></div>
+      </div>
+      <div class="toolbar" style="margin-top:12px"><button class="btn sm pri" data-act="${kind === "p" ? "nextP" : "nextC"}" data-id="${esc(c.id)}">Save and open next control</button><button class="btn sm" data-act="${kind === "p" ? "toggleP" : "toggleC"}" data-id="${esc(c.id)}">Close</button></div>
+    </div>` : ""}</div>`;
+}
+function viewProgramme() {
+  const f = ui.pf, q = f.q.toLowerCase(), T = TRACKS[f.track], res = prog.ctrl || {};
+  const R = Eng.run(D, M, { ctrl: {}, prog: res, mat: {}, appl: {} });
+  const byId = Object.fromEntries(R.ctrls.map((c) => [c.id, c]));
+  const all = D.controls.filter((x) => x.track === f.track);
+  const rows = all.filter((x) => ui.popen.has(x.id) || (!f.owner || x.owner === f.owner) && (!f.status || byId[x.id].rating === f.status) && (!q || (x.id + " " + x.stmt + " " + x.mas + " " + x.owner).toLowerCase().includes(q)));
+  const canTest = role === "tester" && !readOnly && myRoles().includes("tester");
+  const n = (t) => D.controls.filter((x) => x.track === t).length;
+  const rated = (t) => D.controls.filter((x) => x.track === t && !["Not Tested", "Evidenced"].includes(byId[x.id].rating)).length;
+  const owners = [...new Set(all.map((x) => x.owner))].sort();
+  const approved = list.filter((x) => !x.data.archived && x.data.status === "Approved").length;
+  const linkedRisks = (id) => D.mapping.filter((m) => m.control === id).map((m) => m.risk);
+  const body = f.track === "A"
+    ? rows.map((x) => `<div class="card" style="margin-bottom:8px"><div class="q-h"><span class="ctl-id">${esc(x.id)}</span><span style="flex:1"><b>${esc(x.stmt)}</b></span><span class="chip st-Approved">Evidenced</span></div>
+        <p class="small" style="margin:8px 0 4px"><b>How Vigilanza evidences it:</b> ${esc(EVIDENCED_BY[x.id] || "Completing and approving the assessment.")}</p>${masBlock(x)}</div>`).join("")
+    : rows.map((x) => { const lr = linkedRisks(x.id); return ctlCard(byId[x.id], x, res[x.id] || {}, ui.popen.has(x.id), !canTest, "p", `<dt>Feeds into</dt><dd>${lr.length ? `Residual risk of every assessment where ${esc(lr.join(", "))} applies` : "Not linked to a MindForge risk; tested for MAS compliance only"}</dd>`); }).join("");
+  return `<h1>Bank-level controls</h1>
+  <p class="lead mute">These controls are not tested inside each assessment. Enterprise and baseline controls are tested once for the whole bank, and their latest results feed into the residual risk of every assessment they relate to. Some controls are met by completing the assessment itself.</p>
+  <div class="kpis"><div class="kpi"><div class="fig-num">${rated("E")}/${n("E")}</div><div class="l">Enterprise controls rated</div></div><div class="kpi"><div class="fig-num">${rated("C")}/${n("C")}</div><div class="l">Baseline controls rated</div></div><div class="kpi"><div class="fig-num">${n("A")}</div><div class="l">Evidenced by assessments</div></div><div class="kpi"><div class="fig-num">${approved}</div><div class="l">Approved assessments as evidence</div></div></div>
+  <div class="tabs" role="group" aria-label="Control group">${Object.keys(TRACKS).map((t) => `<button type="button" data-act="ptrack" data-v="${t}" aria-pressed="${f.track === t}">${TRACKS[t][0]} · ${n(t)}</button>`).join("")}</div>
+  <p class="mute">${esc(T[1])}</p>
+  ${f.track !== "A" && !canTest ? `<div class="banner info">Act as a Control tester to record results here. Everyone can read them.</div>` : ""}
+  <div class="toolbar"><input id="pf_q" type="search" placeholder="Search control ID or text" value="${esc(f.q)}" data-pf="q" aria-label="Search controls">
+   <select id="pf_owner" data-pf="owner" aria-label="Owner"><option value="">All owners</option>${owners.map((o) => `<option ${f.owner === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>
+   ${f.track !== "A" ? `<select id="pf_status" data-pf="status" aria-label="Result"><option value="">Any result</option>${RATINGS.map((r) => `<option ${f.status === r ? "selected" : ""}>${r}</option>`).join("")}</select>` : ""}</div>
+  <p class="small mute">${rows.length} of ${all.length} controls shown.</p>
+  ${body || `<div class="card empty mute">No controls match.</div>`}
+  ${f.track !== "A" ? `<details class="card" style="margin-top:16px"><summary style="cursor:pointer;font-weight:700;min-height:32px">Change log for bank-level testing (${(prog.audit || []).length})</summary><ul class="hist">${(prog.audit || []).slice().reverse().slice(0, 100).map((x) => `<li><b>${esc(x.field)}</b>: ${esc(x.from) || "–"} → ${esc(x.to) || "–"} · ${esc(x.byName)} · ${esc(fmtTime(x.at))}</li>`).join("") || "<li class='mute'>No changes yet.</li>"}</ul></details>` : ""}`;
+}
+
 /* ======================= state ======================= */
 let D, DEF, M, Eng = window.AIRMEngine;
 let db = null, user = null, downloads = null, me = null, canEdit = false, readOnly = false;
 let list = [], listLoaded = false, listNote = "";
 let cur = null; // {id, a, c, unsubA, unsubC}
 const names = {};
-const ui = { auditAll: false, step: 0, dim: "Impact", cf: { scope: "in", owner: "", status: "", q: "" }, open: new Set(), homeQ: "", homeS: "" };
+const ui = { auditAll: false, step: 0, dim: "Impact", cf: { scope: "in", owner: "", status: "", q: "" }, open: new Set(), pf: { track: "E", q: "", owner: "", status: "" }, popen: new Set(), homeQ: "", homeS: "" };
 const save = { a: { t: 0, busy: false, again: false, dirty: false }, c: { t: 0, busy: false, again: false, dirty: false }, state: "" };
 let role = lsGet("airm.role", "business");
 
@@ -229,7 +318,7 @@ const Store = {
 
 /* ======================= calc helpers ======================= */
 const methodFor = (a) => (a && a.status === "Approved" && a.methodSnapshot ? a.methodSnapshot : M);
-function calc(a, c) { return Eng.run(D, methodFor(a), { ...a, ctrl: (c && c.ctrl) || {} }); }
+function calc(a, c) { return Eng.run(D, methodFor(a), { ...a, ctrl: (c && c.ctrl) || {}, prog: progFor(a) }); }
 function stepDone(R, a) {
   return [
     !!(a.header && a.header.name),
@@ -295,9 +384,9 @@ function route() {
   const h = location.hash.replace(/^#/, "");
   const m = h.match(/^(a[a-z0-9]+)-s([0-6])$/);
   document.querySelectorAll("[data-nav]").forEach((a) => a.removeAttribute("aria-current"));
-  if (m) { ui.step = +m[2]; openAssessment(m[1]); return; }
+  if (m) { if (m[2] === "4") { history.replaceState(null, "", "#" + m[1] + "-s3"); } ui.step = m[2] === "4" ? 3 : +m[2]; openAssessment(m[1]); return; }
   closeAssessment();
-  const nav = ["guide", "settings", "users"].includes(h) ? h : "home";
+  const nav = ["guide", "settings", "users", "programme"].includes(h) ? h : "home";
   const el = document.querySelector(`[data-nav=${nav}]`); if (el) el.setAttribute("aria-current", "page");
   render();
 }
@@ -344,6 +433,7 @@ function render(keepFocus) {
   else if (h === "guide") html = viewGuide();
   else if (h === "settings") html = viewSettings();
   else if (h === "users") html = viewUsers();
+  else if (h === "programme") html = viewProgramme();
   else html = viewHome();
   app.innerHTML = html;
   if (fid) { const el = document.getElementById(fid); if (el) el.focus({ preventScroll: true }); }
@@ -370,12 +460,12 @@ function viewHome() {
   return `${banner}${access}${listNote ? `<div class="banner">${esc(listNote)}</div>` : ""}
   <section class="hero">
     <div><h1>Assess an AI use case against the MAS AI risk guidelines</h1>
-      <p class="lead mute">Answer plain questions about the AI, and the portal works out its materiality, the risks that apply, the controls to test and the residual risk. It follows the v11 AI Risk Control Testing Sheet step for step.</p>
+      <p class="lead mute">Answer plain questions about the AI, and the portal works out its materiality, the risks that apply, the controls to test and the residual risk. It follows the AI Risk Control Testing Sheet step for step.</p>
       <div class="toolbar"><button class="btn pri" data-act="new">Start a new assessment</button><button class="btn" data-act="sample">Open a sample</button><a class="btn ghost" href="#guide">How it works</a></div>
       <p class="small mute">You are acting as <b>${esc(ROLES[role].name)}</b>. ${esc(ROLES[role].does)}</p></div>
-    <div class="hero-pic" aria-label="The six steps">
-      <div class="small" style="opacity:.75">Six steps for each AI use case</div>
-      <div class="flow">${[["1", "Materiality"], ["2", "Risk questions"], ["3", "Risks that apply"], ["4", "Inherent risk"], ["5", "Test controls"], ["6", "Residual risk"]].map(([n, t]) => `<div><b>${n}</b><span>${t}</span></div>`).join("")}</div>
+    <div class="hero-pic" aria-label="The five steps">
+      <div class="small" style="opacity:.75">Five steps for each AI use case</div>
+      <div class="flow">${[["1", "Materiality"], ["2", "Risk questions"], ["3", "Risks and inherent rating"], ["4", "Test controls"], ["5", "Residual risk"]].map(([n, t]) => `<div><b>${n}</b><span>${t}</span></div>`).join("")}</div>
       <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin-top:6px">${counts.filter(([, n]) => n).map(([s, n]) => `<span><b class="fig-num" style="font-size:26px">${n}</b> ${esc(s.toLowerCase())}</span>`).join("") || `<span style="opacity:.75">Your assessments will be counted here.</span>`}</div>
     </div>
   </section>
@@ -389,26 +479,26 @@ function viewAssessment() {
   if (cur.missing === "gone" || !cur.a) return `<div class="card empty"><h2>This assessment was not found</h2><p class="mute">It may have been deleted.</p><a class="btn pri" href="#home">Back to assessments</a></div>`;
   const a = cur.a, R = calc(a, cur.c), done = stepDone(R, a);
   const locked = a.status === "Approved" || readOnly || !!a.archived;
-  const body = [stepDetails, step1, step2, step3, step4, step5, step6][ui.step](a, R, locked);
+  const body = [stepDetails, step1, step2, step3, step3, step5, step6][ui.step](a, R, locked);
   return `<div class="ahead"><div><a href="#home" class="small">← All assessments</a><h1>${esc(a.header?.name || "Untitled use case")}</h1>
-      <div class="toolbar" style="margin:6px 0 0">${statusChip(a.status)}${a.archived ? `<span class="chip">Archived</span>` : ""}${a.sample ? `<span class="chip">Sample</span>` : ""}<span class="chip" title="Method version">Method ${esc(a.status === "Approved" && a.methodVersion ? a.methodVersion : methodVersion())}</span><span class="saving" id="saveState" aria-live="polite">${esc(save.state)}</span></div></div>
+      <div class="toolbar" style="margin:6px 0 0">${statusChip(a.status)}${a.archived ? `<span class="chip">Archived</span>` : ""}${a.sample ? `<span class="chip">Sample</span>` : ""}<span class="chip" title="Method version">Method ${esc(vlabel(a.status === "Approved" && a.methodVersion ? a.methodVersion : methodVersion()))}</span><span class="saving" id="saveState" aria-live="polite">${esc(save.state)}</span></div></div>
     <div class="toolbar" style="margin:0">
-      <button class="btn sm" data-act="xlsx" ${downloads ? "" : "disabled title='Downloads are not available in this view'"}>Excel (v11 layout)</button>
+      <button class="btn sm" data-act="xlsx" ${downloads ? "" : "disabled title='Downloads are not available in this view'"}>Excel workbook</button>
       <button class="btn sm" data-act="pdf" ${downloads ? "" : "disabled title='Downloads are not available in this view'"}>PDF summary</button>
       <button class="btn sm" data-act="copyA">Duplicate</button>
       ${a.archived ? `<button class="btn sm" data-act="restore" ${readOnly ? "disabled" : ""}>Restore</button>${isAdmin() ? `<button class="btn sm danger" data-act="del">Delete permanently</button>` : ""}` : `<button class="btn sm" data-act="archive" ${readOnly ? "disabled" : ""}>Archive</button>`}</div></div>
   ${a.archived ? `<div class="banner info">Archived by ${esc(a.archived.name)} on ${esc(fmtDate(a.archived.at))}. It is read-only and hidden from the main list. Restore it to make changes.</div>` : ""}
-  ${a.status === "Approved" && !readOnly && !a.archived ? `<div class="banner info">This assessment is approved, so it is locked and uses the method values that applied when it was approved. A reviewer can reopen it on Step 6.</div>` : ""}
+  ${a.status === "Approved" && !readOnly && !a.archived ? `<div class="banner info">This assessment is approved, so it is locked and uses the method values that applied when it was approved. A reviewer can reopen it on Step 5.</div>` : ""}
   ${readOnly ? `<div class="banner">You can view this assessment, but your access doesn't allow changes.</div>` : ""}
   <div class="alay">
-    <nav class="rail" aria-label="Steps">${STEPS.map((s) => `<a href="#${cur.id}-s${s.n}" ${ui.step === s.n ? 'aria-current="step"' : ""} class="${done[s.n] ? "done" : ""}"><span class="n">${done[s.n] ? "✓" : s.n === 0 ? "i" : s.n}</span><span><span class="t">${s.t}</span><br><span class="s">${s.s}</span>${ROLES[role].steps.includes(s.n) ? `<br><span class="who">Your step</span>` : ""}</span></a>`).join("")}</nav>
+    <nav class="rail" aria-label="Steps">${STEPS.map((s) => `<a href="#${cur.id}-s${s.n}" ${ui.step === s.n ? 'aria-current="step"' : ""} class="${done[s.n] ? "done" : ""}"><span class="n">${done[s.n] ? "✓" : s.d}</span><span><span class="t">${s.t}</span><br><span class="s">${s.s}</span>${ROLES[role].steps.includes(s.n) ? `<br><span class="who">Your step</span>` : ""}</span></a>`).join("")}</nav>
     <section id="stepBody" aria-live="off">${body}${navButtons()}</section>
     <aside class="side" id="side">${sidePanel(a, R)}</aside>
   </div>`;
 }
 function navButtons() {
-  const p = ui.step - 1, n = ui.step + 1;
-  return `<div class="toolbar" style="justify-content:space-between;margin-top:26px">${p >= 0 ? `<a class="btn" href="#${cur.id}-s${p}">← ${STEPS[p].t}</a>` : "<span></span>"}${n <= 6 ? `<a class="btn pri" href="#${cur.id}-s${n}">Next: ${STEPS[n].t} →</a>` : ""}</div>`;
+  const i = STEPS.findIndex((s) => s.n === ui.step), p = STEPS[i - 1], n = STEPS[i + 1];
+  return `<div class="toolbar" style="justify-content:space-between;margin-top:26px">${p ? `<a class="btn" href="#${cur.id}-s${p.n}">← ${p.t}</a>` : "<span></span>"}${n ? `<a class="btn pri" href="#${cur.id}-s${n.n}">Next: ${n.t} →</a>` : ""}</div>`;
 }
 function sidePanel(a, R) {
   const s = R.summary;
@@ -425,10 +515,10 @@ function nextHint(a, R) {
   if (!a.header?.name) return "Give the use case a name on the details step so others can find it.";
   if (!R.s1.allOK) return `Answer the materiality questions: ${R.s1.answered} of 21 done.`;
   if (s.applAnswered < s.applTotal || s.pendingRisks) return `Answer the risk applicability questions: ${s.applAnswered} of ${s.applTotal} done.`;
-  if (a.status === "Draft" || a.status === "Returned") return "Steps 1 and 2 are complete. The business user can now send the assessment for control testing on Step 6.";
-  if (s.tested < s.inScope) return `Test the in-scope controls on Step 5: ${s.tested} of ${s.inScope} rated. Untested controls count as Not Effective.`;
-  if (a.status === "Ready for testing") return "All controls are rated. The tester can now send the assessment for review on Step 6.";
-  if (a.status === "Ready for review") return "The reviewer checks the residual rating, confirms risk appetite and approves on Step 6.";
+  if (a.status === "Draft" || a.status === "Returned") return "Steps 1 and 2 are complete. The business user can now send the assessment for control testing on Step 5.";
+  if (s.tested < s.inScope) return `Test the in-scope controls on Step 4: ${s.tested} of ${s.inScope} rated. Untested controls count as Not Effective.`;
+  if (a.status === "Ready for testing") return "All controls are rated. The tester can now send the assessment for review on Step 5.";
+  if (a.status === "Ready for review") return "The reviewer checks the residual rating, confirms risk appetite and approves on Step 5.";
   if (a.status === "Approved") return "Approved. Download the Excel or PDF for your records.";
   return "";
 }
@@ -500,7 +590,7 @@ function step2(a, R, locked) {
   const autos = D.applicability.filter((q) => q.auto.length), biz = D.applicability.filter((q) => !q.auto.length && !q.fixed), base = D.applicability.find((q) => q.fixed);
   const answeredBiz = biz.filter((q) => res[q.id].final).length;
   const card = (q) => { const r = res[q.id], isAuto = q.auto.length > 0; const v = r.user;
-    return `<div class="q ${r.final ? "okq" : ""}"><div class="q-h"><span class="q-id">${q.id}</span><span class="q-t">${esc(q.text)}</span>${r.final ? `<span class="chip">${esc(r.final)}${r.triggered === "Yes" ? " · risks apply" : ""}</span>` : ""}</div>
+    return `<div class="q ${r.final ? "okq" : ""}">${isAuto ? `<p class="prefill">This is pre-filled based on responses from Materiality Assessment</p>` : ""}<div class="q-h"><span class="q-id">${q.id}</span><span class="q-t">${esc(q.text)}</span>${r.final ? `<span class="chip">${esc(r.final)}${r.triggered === "Yes" ? " · risks apply" : ""}</span>` : ""}</div>
     ${isAuto ? `<div class="q-meta">Filled in from Step 1 (${esc(q.how.replace("Auto: ", ""))}): <b>${esc(r.auto)}</b>${r.user ? ` · you changed it to <b>${esc(r.user)}</b>` : ""}</div>` : `<div class="q-meta">Risks apply when the answer is <b>${esc(q.trigger)}</b> or Not sure.</div>`}
     <div class="opts" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><div class="seg" role="group" aria-label="Answer ${q.id}">${(isAuto ? ["", "Yes", "No", "Not sure"] : ["Yes", "No", "Not sure"]).map((x) => `<button type="button" data-act="appl" data-q="${q.id}" data-v="${x}" aria-pressed="${v === x}" ${dis(locked)}>${x === "" ? "Use Step 1 answer" : x}</button>`).join("")}</div></div>
     <details class="why"><summary>Why it matters and which risks it affects</summary><p>${esc(q.why)}</p><p class="small"><b>Risks:</b> ${q.risks.map((id) => `${esc(id)} ${esc(rname[id])}`).join("; ")}</p></details></div>`; };
@@ -519,33 +609,21 @@ function step2(a, R, locked) {
 function step3(a, R) {
   const groups = [...new Set(D.risks.map((r) => r.dim))];
   const rk = Object.fromEntries(D.risks.map((r) => [r.id, r]));
-  const s = R.summary;
-  return `${about("s3", "About this step: applicable risks", `<p><b>Who:</b> anyone can review; no input needed.</p><p>The portal checks each of the 41 risks in the MindForge AI risk taxonomy. A risk <b>applies</b> when at least one Step 2 answer triggers it. It is <b>pending</b> while a linked question is unanswered. Open a risk to see its definition and which answers triggered it.</p>`)}
-  <h2>Step 3: Applicable risks</h2>
-  <div class="kpis" style="margin-top:12px"><div class="kpi"><div class="fig-num">${s.applicable}</div><div class="l">Risks apply</div></div><div class="kpi"><div class="fig-num">${41 - s.applicable - s.pendingRisks}</div><div class="l">Do not apply</div></div><div class="kpi"><div class="fig-num">${s.pendingRisks}</div><div class="l">Pending answers</div></div></div>
-  ${groups.map((g) => { const rs = R.risks.filter((r) => r.dim === g); return `<div class="sec-h"><h3>${esc(g)}</h3><span class="small mute">${rs.filter((r) => r.applicable === "Yes").length} of ${rs.length} apply</span></div>
-    <div class="card" style="padding:4px 8px"><table class="stack"><thead><tr><th>Risk</th><th>Applies?</th><th>Triggered by</th></tr></thead><tbody>${rs.map((r) => `<tr><td><details><summary style="cursor:pointer"><b>${esc(r.id)}</b> ${esc(r.name)}${r.abs ? ` <span class="chip">ABS top risk</span>` : ""}</summary><p class="small">${esc(rk[r.id].definition)}</p><p class="small mute">Linked questions: ${esc(r.mappedQs.join(", "))}</p></details></td>
-      <td>${r.applicable === "Yes" ? `<span class="chip t-High">Applies</span>` : r.applicable === "Pending" ? `<span class="chip t-Medium">Pending</span>` : `<span class="chip">No</span>`}</td><td class="small">${esc(r.by.join(", ") || "–")}</td></tr>`).join("")}</tbody></table></div>`; }).join("")}`;
-}
-
-/* ---------- step 4 ---------- */
-function step4(a, R) {
-  const T = Eng.TIERS, Mx = methodFor(a);
+  const s = R.summary, T = Eng.TIERS, Mx = methodFor(a);
   const app = R.risks.filter((r) => r.num > 0);
   const cnt = (l, i) => app.filter((r) => r.lik === l && r.impact === i).length;
   const imp = R.risks[0].impact, lb = R.risks[0].likBase;
-  return `${about("s4", "About this step: inherent risk", `<p><b>Who:</b> the reviewer checks it; no input needed.</p><p>Inherent risk is the risk before any controls. For each applicable risk: <b>Impact level</b> comes from your Step 1 Impact score, and <b>Likelihood level</b> from the average of your Complexity and Reliance scores. If ${esc(Mx.upliftAnswers)} or more Step 2 answers trigger the same risk, its likelihood goes up one level. The two levels are read off the matrix below.</p>`)}
-  <h2>Step 4: Inherent risk</h2>
-  <div class="kpis" style="margin-top:12px"><div class="kpi"><div class="fig-num">${imp ?? "–"}</div><div class="l">Impact level (1 to 4)</div></div><div class="kpi"><div class="fig-num">${lb ?? "–"}</div><div class="l">Likelihood base level</div></div>
-   ${T.slice().reverse().map((t) => `<div class="kpi"><div class="fig-num">${app.filter((r) => r.inherent === t).length}</div><div class="l">${t}</div></div>`).join("")}</div>
+  return `${about("s3", "About this step: applicable and inherent risks", `<p><b>Who:</b> the reviewer checks it; no input needed.</p><ul><li><b>Applicable risks.</b> The portal checks each of the 41 risks in the MindForge AI risk taxonomy. A risk <b>applies</b> when at least one Step 2 answer triggers it, and is <b>pending</b> while a linked question is unanswered.</li><li><b>Inherent risk</b> is the risk before any controls. <b>Impact level</b> comes from your Step 1 Impact score, and <b>likelihood level</b> from the average of your Complexity and Reliance scores. If ${esc(Mx.upliftAnswers)} or more Step 2 answers trigger the same risk, its likelihood goes up one level. The two levels are read off the matrix.</li></ul>`)}
+  <h2>Step 3: Applicable and inherent risks</h2>
+  <div class="kpis" style="margin-top:12px"><div class="kpi"><div class="fig-num">${s.applicable}</div><div class="l">Risks apply</div></div><div class="kpi"><div class="fig-num">${41 - s.applicable - s.pendingRisks}</div><div class="l">Do not apply</div></div><div class="kpi"><div class="fig-num">${s.pendingRisks}</div><div class="l">Pending answers</div></div>
+   ${T.slice().reverse().map((t) => `<div class="kpi"><div class="fig-num">${app.filter((r) => r.inherent === t).length}</div><div class="l">${t} inherent</div></div>`).join("")}</div>
   ${imp == null || lb == null ? `<div class="banner">Complete Step 1 to calculate inherent risk.</div>` : ""}
-  <div class="card"><h3 style="margin-bottom:10px">Where your risks sit on the matrix</h3>
+  <div class="card"><h3 style="margin-bottom:4px">Where the applicable risks sit</h3><p class="small mute" style="margin:0 0 10px">Impact level ${imp ?? "–"} of 4 · likelihood base level ${lb ?? "–"} of 4. Numbers show how many applicable risks fall in each cell.</p>
    <div class="matrix" role="table" aria-label="Inherent risk matrix"><div class="ax"></div>${[1, 2, 3, 4].map((i) => `<div class="ax">Impact ${i}</div>`).join("")}
-   ${[4, 3, 2, 1].map((l) => `<div class="ax" style="display:flex;align-items:center">Likelihood ${l}</div>${[1, 2, 3, 4].map((i) => { const t = Mx.matrix[l - 1][i - 1], n = cnt(l, i); return `<div class="c t-${esc(t)}" style="${n ? "" : "opacity:.55"}"><b>${n || ""}</b><span>${esc(t)}</span></div>`; }).join("")}`).join("")}</div>
-   <p class="small mute">Numbers show how many applicable risks fall in each cell.</p></div>
-  <div class="sec-h"><h3>Applicable risks, highest first</h3></div>
-  <div class="card" style="padding:4px 8px"><table class="stack"><thead><tr><th>Risk</th><th>Inherent risk</th><th>How it was worked out</th></tr></thead><tbody>
-  ${app.sort((x, y) => y.num - x.num).map((r) => `<tr><td><b>${esc(r.id)}</b> ${esc(r.name)}<div class="small mute">${esc(r.dim)}</div></td><td>${tierChip(r.inherent)}</td><td class="small">${esc(r.how)}</td></tr>`).join("") || `<tr><td colspan="3" class="mute">No applicable risks yet.</td></tr>`}</tbody></table></div>`;
+   ${[4, 3, 2, 1].map((l) => `<div class="ax" style="display:flex;align-items:center">Likelihood ${l}</div>${[1, 2, 3, 4].map((i) => { const t = Mx.matrix[l - 1][i - 1], n = cnt(l, i); return `<div class="c t-${esc(t)}" style="${n ? "" : "opacity:.55"}"><b>${n || ""}</b><span>${esc(t)}</span></div>`; }).join("")}`).join("")}</div></div>
+  ${groups.map((g) => { const rs = R.risks.filter((r) => r.dim === g).slice().sort((x, y) => (y.num || 0) - (x.num || 0)); return `<div class="sec-h"><h3>${esc(g)}</h3><span class="small mute">${rs.filter((r) => r.applicable === "Yes").length} of ${rs.length} apply</span></div>
+    <div class="card" style="padding:4px 8px"><table class="stack"><thead><tr><th>Risk</th><th>Applies?</th><th>Inherent risk</th><th>Triggered by</th></tr></thead><tbody>${rs.map((r) => `<tr><td><details><summary style="cursor:pointer"><b>${esc(r.id)}</b> ${esc(r.name)}${r.abs ? ` <span class="chip">ABS top risk</span>` : ""}</summary><p class="small">${esc(rk[r.id].definition)}</p><p class="small mute">Linked questions: ${esc(r.mappedQs.join(", "))}</p>${r.num > 0 ? `<p class="small mute">How the inherent rating was worked out: ${esc(r.how)}</p>` : ""}</details></td>
+      <td>${r.applicable === "Yes" ? `<span class="chip t-High">Applies</span>` : r.applicable === "Pending" ? `<span class="chip t-Medium">Pending</span>` : `<span class="chip">No</span>`}</td><td>${r.num > 0 ? tierChip(r.inherent) : `<span class="mute">–</span>`}</td><td class="small">${esc(r.by.join(", ") || "–")}</td></tr>`).join("")}</tbody></table></div>`; }).join("")}`;
 }
 
 /* ---------- step 5 ---------- */
@@ -555,8 +633,12 @@ function step5(a, R, locked) {
   const app = new Set(R.risks.filter((r) => r.applicable === "Yes").map((r) => r.id));
   const rname = Object.fromEntries(D.risks.map((r) => [r.id, r.name]));
   const f = ui.cf, q = f.q.toLowerCase();
-  const scopeTest = { in: (c) => c.inScope, linked: (c) => c.scope.startsWith("In scope: linked"), baseline: (c) => c.scope.startsWith("In scope: baseline"), enterprise: (c) => c.scope.startsWith("Enterprise"), out: (c) => c.scope.startsWith("Out") || c.scope.startsWith("Pending"), all: () => true }[f.scope];
-  const rows = R.ctrls.filter((c) => ui.open.has(c.id) || scopeTest(c) && (!f.owner || c.owner === f.owner) && (!f.status || c.rating === f.status) && (!q || (c.id + " " + byC[c.id].req + " " + byC[c.id].owner).toLowerCase().includes(q)));
+  const scopeTest = { in: (c) => c.inScope, linked: (c) => c.scope.startsWith("In scope: linked"), baseline: (c) => c.scope.startsWith("In scope: applies"), out: (c) => c.scope.startsWith("Out") || c.scope.startsWith("Pending"), all: (c) => c.track === "U" }[f.scope] || ((c) => c.inScope);
+  const useN = D.controls.filter((x) => x.track === "U").length;
+  const appIds = new Set(R.risks.filter((r) => r.applicable === "Yes").map((r) => r.id));
+  const inh = R.ctrls.filter((c) => c.inherited && D.mapping.some((m) => m.control === c.id && appIds.has(m.risk)));
+  const inhRated = inh.filter((c) => c.score > 0).length;
+  const rows = R.ctrls.filter((c) => ui.open.has(c.id) || scopeTest(c) && (!f.owner || c.owner === f.owner) && (!f.status || c.rating === f.status) && (!q || (c.id + " " + byC[c.id].stmt + " " + byC[c.id].mas + " " + byC[c.id].owner).toLowerCase().includes(q)));
   const s = R.summary;
   const counts = RATINGS.map((r) => [r, R.ctrls.filter((c) => c.inScope && c.rating === r).length]);
   const owners = [...new Set(D.controls.map((c) => c.owner))].sort();
@@ -564,37 +646,22 @@ function step5(a, R, locked) {
   const lv = D.method.levels[R.s1.materiality];
   const sel = (id, field, val) => `<select id="${field}_${cls(id)}" data-cbind="${esc(id)}|${field}" ${dis(locked)}><option value="">Not recorded</option>${RATINGS.map((r) => `<option ${val === r ? "selected" : ""}>${r}</option>`).join("")}</select>`;
   return `${about("s5", "About this step: control testing", `<p><b>Who:</b> the control tester, working with each control owner. <b>Time:</b> depends on the number of controls.</p>
-    <ul><li>Only controls that address an applicable risk, plus baseline controls, are <b>in scope</b>. Enterprise controls are tested once for the whole bank, so they are listed separately.</li>
+    <ul><li>Only use-case controls are tested here: those that address an applicable risk, plus those that apply to every use case.</li><li>Enterprise and baseline controls are tested once for the whole bank on the <a href="#programme">Bank-level controls</a> page. Their latest results feed into residual risk automatically, and any not yet tested count as Not Effective. Controls met by completing this assessment are listed there too.</li>
     <li>Open a control, follow its <b>test steps</b>, then record <b>design</b> and <b>operating</b> effectiveness, the evidence you saw, and any finding with an owner and due date.</li>
     <li>If design is Not Effective, the control counts as Not Effective. A control not yet tested counts as Not Effective. Not Applicable is left out of scoring.</li>
     <li>Use the filters to see only your department's controls or only those still to test.</li></ul>`)}
-  <h2>Step 5: Control testing</h2>
+  <h2>Step 4: Control testing</h2>
   ${lv ? `<div class="banner info"><b>${esc(lv.level)}.</b> ${esc(lv.involves)}</div>` : `<div class="banner">Complete Step 1 to see how deep the testing needs to be.</div>`}
   ${s.pendingScope ? `<div class="banner">${s.pendingScope} controls are waiting on unanswered Step 2 questions before their scope is known.</div>` : ""}
-  <div class="kpis"><div class="kpi"><div class="fig-num">${s.inScope}</div><div class="l">In scope (${s.linked} linked, ${s.baseline} baseline)</div></div><div class="kpi"><div class="fig-num">${s.tested}</div><div class="l">Rated</div></div>
+  <div class="card" style="margin-bottom:14px"><b>Not tested here.</b> ${inh.length} bank-level controls relate to this use case's applicable risks; ${inhRated} of them have been tested at bank level. Their results feed into residual risk, and any not yet tested count as Not Effective, as for any control. ${s.evidenced} controls are met by completing this assessment. <a href="#programme">Open bank-level controls</a></div>
+  <div class="kpis"><div class="kpi"><div class="fig-num">${s.inScope}</div><div class="l">In scope (${s.linked} linked, ${s.baseline} apply to every use case)</div></div><div class="kpi"><div class="fig-num">${s.tested}</div><div class="l">Rated</div></div>
    ${counts.filter(([r]) => r !== "Not Applicable").map(([r, n]) => `<div class="kpi"><div class="fig-num">${n}</div><div class="l">${r}</div></div>`).join("")}</div>
   <div class="toolbar"><input id="cf_q" type="search" placeholder="Search control ID or text" value="${esc(f.q)}" data-cf="q" aria-label="Search controls">
-   <select id="cf_scope" data-cf="scope" aria-label="Scope"><option value="in" ${f.scope === "in" ? "selected" : ""}>In scope (${s.inScope})</option><option value="linked" ${f.scope === "linked" ? "selected" : ""}>Linked to applicable risks (${s.linked})</option><option value="baseline" ${f.scope === "baseline" ? "selected" : ""}>Baseline controls (${s.baseline})</option><option value="enterprise" ${f.scope === "enterprise" ? "selected" : ""}>Enterprise, test at bank level (${s.enterprise})</option><option value="out" ${f.scope === "out" ? "selected" : ""}>Out of scope or pending (${s.outScope + s.pendingScope})</option><option value="all" ${f.scope === "all" ? "selected" : ""}>All 209 controls</option></select>
+   <select id="cf_scope" data-cf="scope" aria-label="Scope"><option value="in" ${f.scope === "in" ? "selected" : ""}>In scope (${s.inScope})</option><option value="linked" ${f.scope === "linked" ? "selected" : ""}>Linked to applicable risks (${s.linked})</option><option value="baseline" ${f.scope === "baseline" ? "selected" : ""}>Apply to every use case (${s.baseline})</option><option value="out" ${f.scope === "out" ? "selected" : ""}>Out of scope or pending (${s.outScope + s.pendingScope})</option><option value="all" ${f.scope === "all" ? "selected" : ""}>All use-case controls (${useN})</option></select>
    <select id="cf_owner" data-cf="owner" aria-label="Owner"><option value="">All owners</option>${owners.map((o) => `<option ${f.owner === o ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>
    <select id="cf_status" data-cf="status" aria-label="Result"><option value="">Any result</option>${RATINGS.map((r) => `<option ${f.status === r ? "selected" : ""}>${r}</option>`).join("")}</select></div>
   <p class="small mute">${rows.length} controls shown. Select a control to open it.</p>
-  ${rows.map((c) => { const x = byC[c.id], r = res[c.id] || {}, open = ui.open.has(c.id);
-    return `<div class="ctl" id="ctl_${cls(c.id)}"><button type="button" class="ctl-h" data-act="toggleC" data-id="${esc(c.id)}" aria-expanded="${open}"><span><span class="ctl-id">${esc(c.id)}</span><br><span class="small mute">${esc(x.owner)}</span></span><span class="ctl-req">${esc(x.req)}</span>${rateChip(c.rating)}</button>
-    ${open ? `<div class="ctl-b"><p>${esc(x.req)}</p>
-      <dl class="dl small"><dt>Scope</dt><dd>${esc(c.scope)}</dd><dt>Control level</dt><dd>${esc(x.level)} · applies to ${esc(x.appliesTo)}</dd><dt>Life cycle</dt><dd>${esc(x.stages)}</dd><dt>MAS reference</dt><dd>${esc(x.ref)} (${esc(x.type)})</dd>
-      <dt>Risks it addresses</dt><dd>${x.risks.length ? x.risks.map((id) => `<span class="${app.has(id) ? "" : "mute"}">${esc(id)} ${esc(rname[id])}${app.has(id) ? " (applies)" : ""}</span>`).join("<br>") : "Not linked to a MindForge risk"}</dd></dl>
-      <h3 style="margin:14px 0 6px">Test steps</h3><div class="steps">${esc(x.steps)}</div>
-      <div class="form2" style="margin-top:14px">
-        <div class="field"><label for="design_${cls(c.id)}">Design effectiveness</label>${sel(c.id, "design", r.design)}<span class="hint">${esc(Mx && D.method.effMeaning[r.design] || "Is the control designed to address the risk?")}</span></div>
-        <div class="field"><label for="operating_${cls(c.id)}">Operating effectiveness</label>${sel(c.id, "operating", r.operating)}<span class="hint">${esc(D.method.effMeaning[r.operating] || "Did it work in practice over the period tested?")}</span></div>
-        <div class="field"><label for="reviewer_${cls(c.id)}">Tested by</label><input id="reviewer_${cls(c.id)}" data-ctext="${esc(c.id)}|reviewer" value="${esc(r.reviewer)}" ${dis(locked)}></div>
-        <div class="field"><label for="date_${cls(c.id)}">Date tested</label><input type="date" id="date_${cls(c.id)}" data-ctext="${esc(c.id)}|date" value="${esc(r.date)}" ${dis(locked)}></div>
-        <div class="field" style="grid-column:1/-1"><label for="evidence_${cls(c.id)}">Evidence and comments</label><span class="hint">What you looked at: documents, samples, system screens, interviews.</span><textarea class="note" rows="2" id="evidence_${cls(c.id)}" data-ctext="${esc(c.id)}|evidence" ${dis(locked)}>${esc(r.evidence)}</textarea></div>
-        <div class="field" style="grid-column:1/-1"><label for="link_${cls(c.id)}">Evidence link</label><span class="hint">A link to where the evidence is stored, for example SharePoint.</span><input type="url" id="link_${cls(c.id)}" placeholder="https://" data-ctext="${esc(c.id)}|link" value="${esc(r.link)}" ${dis(locked)}>${/^https:\/\//.test(r.link || "") ? `<a class="small" href="${esc(r.link)}" target="_blank" rel="noopener">Open evidence link</a>` : ""}</div>
-        <div class="field" style="grid-column:1/-1"><label for="finding_${cls(c.id)}">Finding and remediation</label><span class="hint">If the control is not fully effective: what is wrong, the fix, the owner and the due date.</span><textarea class="note" rows="2" id="finding_${cls(c.id)}" data-ctext="${esc(c.id)}|finding" ${dis(locked)}>${esc(r.finding)}</textarea></div>
-      </div>
-      <div class="toolbar" style="margin-top:12px"><button class="btn sm pri" data-act="nextC" data-id="${esc(c.id)}">Save and open next control</button><button class="btn sm" data-act="toggleC" data-id="${esc(c.id)}">Close</button></div>
-    </div>` : ""}</div>`; }).join("")}`;
+  ${rows.map((c) => { const x = byC[c.id]; return ctlCard(c, x, res[c.id] || {}, ui.open.has(c.id), locked, "c", `<dt>Scope</dt><dd>${esc(c.scope)}</dd><dt>Risks it addresses</dt><dd>${x.risks.length ? x.risks.map((id) => `<span class="${app.has(id) ? "" : "mute"}">${esc(id)} ${esc(rname[id])}${app.has(id) ? " (applies)" : ""}</span>`).join("<br>") : "Not linked to a MindForge risk"}</dd>`); }).join("")}`;
 }
 
 /* ---------- step 6 ---------- */
@@ -609,14 +676,14 @@ function step6(a, R, locked) {
     <ul><li>Residual risk is the inherent risk after controls. For each risk, the portal averages the scores of its in-scope controls: an average of 3.5 or more brings the risk down two tiers, 2.5 or more one tier, lower averages no reduction.</li>
     <li>A Critical inherent risk never falls below ${esc(methodFor(a).criticalFloor)}. The use case's residual risk is the highest residual among its risks.</li>
     <li>Record whether the residual risk is within the bank's risk appetite and who approved it, then approve.</li></ul>`)}
-  <h2>Step 6: Residual risk and sign-off</h2>
+  <h2>Step 5: Residual risk and sign-off</h2>
   <div class="kpis" style="margin-top:12px"><div class="kpi"><div class="l">Residual risk</div><div style="margin-top:6px">${tierChip(s.residual)}</div></div><div class="kpi"><div class="l">Inherent materiality</div><div style="margin-top:6px">${tierChip(R.s1.materiality)}</div></div>
    <div class="kpi"><div class="fig-num">${s.applicable}</div><div class="l">Applicable risks</div></div><div class="kpi"><div class="fig-num">${s.tested}/${s.inScope}</div><div class="l">Controls rated</div></div><div class="kpi"><div class="fig-num">${s6.weak.length}</div><div class="l">Not or partially effective</div></div></div>
   <div class="card"><h3>How controls moved the risks</h3><p class="small mute">Rows are inherent risk, columns are residual risk. Numbers are counts of risks.</p>
    <div class="scroll"><table><thead><tr><th>Inherent \\ Residual</th>${T.map((t) => `<th class="num">${t}</th>`).join("")}</tr></thead><tbody>${T.map((t, i) => `<tr><td>${tierChip(t)}</td>${s6.grid[i].map((n) => `<td class="num">${n || "·"}</td>`).join("")}</tr>`).join("")}</tbody></table></div></div>
   <div class="sec-h"><h3>Residual risk by risk</h3></div>
   <div class="card" style="padding:4px 8px"><table class="stack"><thead><tr><th>Risk</th><th>Inherent</th><th class="num">Controls rated</th><th class="num">Average score</th><th>Control effectiveness</th><th>Residual</th></tr></thead><tbody>
-  ${app.map((r) => `<tr><td><b>${esc(r.id)}</b> ${esc(r.name)}</td><td>${tierChip(r.inherent)}</td><td class="num">${r.rated} of ${r.linked}</td><td class="num">${r.avg ?? "–"}</td><td class="small">${esc(r.eff)}${r.reduce ? ` (down ${r.reduce})` : ""}</td><td>${tierChip(r.residual)}</td></tr>`).join("") || `<tr><td colspan="6" class="mute">No applicable risks yet.</td></tr>`}</tbody></table></div>
+  ${app.map((r) => `<tr><td><b>${esc(r.id)}</b> ${esc(r.name)}</td><td>${tierChip(r.inherent)}</td><td class="num">${r.rated - (r.inheritedN || 0)} of ${r.linked}${r.inheritedN ? `<div class="small mute">+ ${r.inheritedN} bank-level</div>` : ""}</td><td class="num">${r.avg ?? "–"}</td><td class="small">${esc(r.eff)}${r.reduce ? ` (down ${r.reduce})` : ""}</td><td>${tierChip(r.residual)}</td></tr>`).join("") || `<tr><td colspan="6" class="mute">No applicable risks yet.</td></tr>`}</tbody></table></div>
   <div class="sec-h"><h3>Controls that need fixing</h3><span class="small mute">${s6.weak.length}</span></div>
   <div class="card" style="padding:4px 8px"><table class="stack"><thead><tr><th>Control</th><th>Result</th><th>Owner</th><th>Finding and remediation</th></tr></thead><tbody>
   ${s6.weak.map((c) => `<tr><td><b>${esc(c.id)}</b><div class="small mute">${esc(byC[c.id].req.slice(0, 140))}${byC[c.id].req.length > 140 ? "…" : ""}</div></td><td>${rateChip(c.rating)}</td><td class="small">${esc(c.owner)}</td><td class="small">${esc((res[c.id] || {}).finding || "No finding recorded yet")}</td></tr>`).join("") || `<tr><td colspan="4" class="mute">None so far.</td></tr>`}</tbody></table></div>
@@ -663,11 +730,11 @@ function signoff(a, R) {
 /* ======================= GUIDE ======================= */
 function viewGuide() {
   const m = D.method, Mx = M;
-  return `<h1>How the assessment works</h1><p class="lead mute">A plain guide for first-time users. The portal follows the v11 AI Risk Control Testing Sheet, based on the MAS Guidelines on AI Risk Management and the MindForge AI risk taxonomy.</p>
+  return `<h1>How the assessment works</h1><p class="lead mute">A plain guide for first-time users. The portal follows the AI Risk Control Testing Sheet, based on the MAS Guidelines on AI Risk Management and the MindForge AI risk taxonomy.</p>
   <div class="sec-h"><h2>Quick start</h2></div>
-  <div class="card"><ol style="margin:0;padding-left:1.3em"><li>Sign in. Your administrator decides your roles: Business user, Control tester or Reviewer. If you hold more than one, pick the one you're acting as at the top of the page.</li><li>Select <b>Start a new assessment</b>, or open the sample to explore one that is already filled in.</li><li>Work through the steps in order. Each step starts with a short "About this step" box, and every question has a <b>Why this question?</b> link.</li><li>Your answers save automatically. Anyone with access to this page sees the same list of assessments.</li><li>When the assessment is approved, download the Excel workbook (v11 layout, with live formulas) or a PDF summary.</li></ol></div>
+  <div class="card"><ol style="margin:0;padding-left:1.3em"><li>Sign in. Your administrator decides your roles: Business user, Control tester or Reviewer. If you hold more than one, pick the one you're acting as at the top of the page.</li><li>Select <b>Start a new assessment</b>, or open the sample to explore one that is already filled in.</li><li>Work through the steps in order. Each step starts with a short "About this step" box, and every question has a <b>Why this question?</b> link.</li><li>Your answers save automatically. Anyone with access to this page sees the same list of assessments.</li><li>When the assessment is approved, download the Excel workbook (with live formulas) or a PDF summary.</li></ol></div>
   <div class="sec-h"><h2>Who does what</h2></div>
-  <div class="card" style="padding:4px 8px"><table class="stack"><thead><tr><th>Role</th><th>Steps</th><th>What they do</th></tr></thead><tbody>${Object.values(ROLES).map((r) => `<tr><td><b>${r.name}</b></td><td>${r.steps.map((n) => STEPS[n].t).join(", ")}</td><td>${r.does}</td></tr>`).join("")}</tbody></table></div>
+  <div class="card" style="padding:4px 8px"><table class="stack"><thead><tr><th>Role</th><th>Steps</th><th>What they do</th></tr></thead><tbody>${Object.values(ROLES).map((r) => `<tr><td><b>${r.name}</b></td><td>${r.steps.filter((n) => n !== 4).map((n) => STEPS.find((s) => s.n === n).t).join(", ")}</td><td>${r.does}</td></tr>`).join("")}</tbody></table></div>
   <div class="sec-h"><h2>Status of an assessment</h2></div>
   <div class="card"><p>${["Draft", "Ready for testing", "Ready for review", "Approved"].map(statusChip).join(" → ")}</p><p class="small mute">A reviewer can return an assessment with comments (status ${statusChip("Returned")}), and reopen an approved one. Approved assessments are locked and keep the method values in force when they were approved.</p></div>
   <div class="sec-h"><h2>The method</h2><a class="btn sm" href="#settings">See or change method values</a></div>
@@ -708,11 +775,11 @@ function viewSettings() {
   const dsum = dims.reduce((s, d) => s + Number(X.dimWeights[d] || 0), 0);
   const errs = validateMethod(X);
   const dif = proposal ? methodDiff(M, proposal.method) : [];
-  const prop = proposal ? `<div class="card" style="border-color:var(--acc);margin-bottom:16px"><h3>Change waiting for approval</h3><p class="small mute">Proposed by ${esc(proposal.byName)} on ${esc(fmtTime(proposal.at))}, based on ${esc(proposal.base)}. Reason: ${esc(proposal.note)}</p>
+  const prop = proposal ? `<div class="card" style="border-color:var(--acc);margin-bottom:16px"><h3>Change waiting for approval</h3><p class="small mute">Proposed by ${esc(proposal.byName)} on ${esc(fmtTime(proposal.at))}, based on ${esc(vlabel(proposal.base))}. Reason: ${esc(proposal.note)}</p>
     <div class="scroll"><table><thead><tr><th>Value</th><th class="num">Now</th><th class="num">Proposed</th></tr></thead><tbody>${dif.map(([k, f, t]) => `<tr><td>${esc(diffLabel(k))}</td><td class="num">${esc(f)}</td><td class="num"><b>${esc(t)}</b></td></tr>`).join("")}</tbody></table></div>
     ${isAdmin() ? (proposal.by === actorId() ? `<p class="small mute">You proposed this change, so another administrator must approve or reject it.</p>` : `<div class="toolbar"><button class="btn acc" data-act="approveM">Approve change</button><button class="btn danger" data-act="rejectM">Reject</button></div>`) : ""}</div>` : "";
   const hist = ((methodCfg && methodCfg.log) || []).slice().reverse();
-  return `<h1>Method values <span class="chip" style="vertical-align:middle">${esc(methodVersion())} in force</span></h1><p class="lead mute">These are the weights, thresholds and rules from the Materiality_Method sheet of the v11 workbook. They apply to every assessment that is not yet approved.</p>
+  return `<h1>Method values <span class="chip" style="vertical-align:middle">${esc(methodVersion())} in force</span></h1><p class="lead mute">These are the weights, thresholds and rules from the Materiality_Method sheet of the AI Risk Control Testing Sheet. They apply to every assessment that is not yet approved.</p>
   ${prop}${!isAdmin() ? `<div class="banner info">Only administrators can propose method changes. You can read the values here.</div>` : `<div class="banner">Changes need a second administrator's approval. Once approved they apply to every open assessment; approved assessments keep the version they were approved with.</div>`}
   <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
    <div class="card"><h3>Group weights</h3><p class="small mute">Must total 100. Now ${dsum}.</p>${dims.map((d) => `<p>${d} ${num("dimWeights." + d, X.dimWeights[d])} %</p>`).join("")}</div>
@@ -726,11 +793,11 @@ function viewSettings() {
   ${dims.map((d) => `<details class="card" style="margin-bottom:10px"><summary style="cursor:pointer;font-weight:700;min-height:32px">${d} questions · weights total ${qsum(d)} (must be 100)</summary>
     ${D.questions.filter((q) => q.dim === d).map((q) => `<div style="padding:10px 0;border-top:1px solid var(--line)"><p><b>${q.id}</b> ${esc(q.text)} · weight ${num("qWeights." + q.id, X.qWeights[q.id])} %</p>${q.options.map((o) => `<p class="small" style="margin-left:16px">${num("optionScores." + o.id, X.optionScores[o.id])} ${esc(o.text)}</p>`).join("")}</div>`).join("")}</details>`).join("")}
   ${errs.length ? `<div class="banner">${errs.map(esc).join("<br>")}</div>` : ""}
-  ${lock ? "" : `<div class="toolbar"><button class="btn pri" data-act="saveM" ${errs.length ? "disabled" : ""}>Propose these changes</button><button class="btn" data-act="resetM">Start from the v11 values</button><button class="btn ghost" data-act="discardM">Discard changes</button></div>`}
+  ${lock ? "" : `<div class="toolbar"><button class="btn pri" data-act="saveM" ${errs.length ? "disabled" : ""}>Propose these changes</button><button class="btn" data-act="resetM">Start from the default values</button><button class="btn ghost" data-act="discardM">Discard changes</button></div>`}
   <div class="sec-h"><h2>Method history</h2><span class="small mute">Every version and who approved it</span></div>
   <div class="card" style="padding:4px 8px"><table class="stack"><thead><tr><th>Version</th><th>Proposed by</th><th>Decision</th><th>Reason</th><th class="num">Changes</th></tr></thead><tbody>
-  ${hist.map((x) => `<tr><td><b>${esc(x.rejected ? "Not adopted" : x.version)}</b><div class="small mute">${esc(fmtTime(x.at))}</div></td><td>${esc(x.byName)}</td><td>${x.rejected ? `Rejected by ${esc(x.approvedByName)}${x.decision ? `<div class="small mute">${esc(x.decision)}</div>` : ""}` : `Approved by ${esc(x.approvedByName)}`}</td><td class="small">${esc(x.note)}</td><td class="num">${esc(x.changes)}</td></tr>`).join("")}
-  <tr><td><b>v11.0</b></td><td>Built in</td><td>Values from the v11 AI Risk Control Testing Sheet</td><td></td><td class="num">–</td></tr></tbody></table></div>`;
+  ${hist.map((x) => `<tr><td><b>${esc(x.rejected ? "Not adopted" : vlabel(x.version))}</b><div class="small mute">${esc(fmtTime(x.at))}</div></td><td>${esc(x.byName)}</td><td>${x.rejected ? `Rejected by ${esc(x.approvedByName)}${x.decision ? `<div class="small mute">${esc(x.decision)}</div>` : ""}` : `Approved by ${esc(x.approvedByName)}`}</td><td class="small">${esc(x.note)}</td><td class="num">${esc(x.changes)}</td></tr>`).join("")}
+  <tr><td><b>v1.0</b></td><td>Built in</td><td>Default values from the AI Risk Control Testing Sheet</td><td></td><td class="num">–</td></tr></tbody></table></div>`;
 }
 function validateMethod(X) {
   const e = [];
@@ -752,18 +819,57 @@ function ask(title, text, okLabel, withNote, cb) {
   pending = cb;
   modal(`<h2>${esc(title)}</h2><p>${esc(text)}</p>${withNote ? `<textarea id="askNote" class="note" rows="3" placeholder="Comments"></textarea>` : ""}<div class="toolbar" style="justify-content:flex-end;margin-top:16px"><button class="btn" data-act="mClose">Cancel</button><button class="btn pri" data-act="mOk">${esc(okLabel)}</button></div>`);
 }
-const TOUR = [
-  ["Welcome to Vigilanza", "Vigilanza helps you assess one AI use case at a time against the MAS Guidelines on AI Risk Management. You answer plain questions; it works out the ratings for you using the same rules as the v11 testing sheet."],
-  ["Six steps, in order", "1 Materiality: how significant the AI is. 2 Risk questions: what the AI does. 3 and 4 show which risks apply and how serious they are, with no input needed. 5 Control testing: rate the controls. 6 Residual risk and sign-off."],
-  ["Your role", "Your administrator gives you one or more roles: Business user, Control tester or Reviewer. Your steps are marked \"Your step\". The person who prepares an assessment can't test or approve it, and every change is logged."],
-  ["Help is on every screen", "Each step opens with an \"About this step\" box. Every question has a \"Why this question?\" link with the MAS text behind it. The panel on the right shows the result so far and what to do next."],
-  ["Your work saves itself", "Answers save as you type. Everyone with access to this page sees the same assessments. When you're done, download the Excel workbook in the v11 layout or a PDF summary."],
-];
+const TI = {
+  shield: '<path d="M12 3l7 3v6c0 4.5-3 7.7-7 9-4-1.3-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  steps: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  ctl: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>',
+  bank: '<path d="M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/>',
+  people: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M15 14.5c3 0 6 1.5 6 4.5"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17h.01"/>',
+  audit: '<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6"/>',
+  go: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+};
+const tIcon = (k) => `<span class="tour-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${TI[k]}</svg></span>`;
+function tourSlides() {
+  const roles = session ? myRoles() : [];
+  const stepPills = STEPS.map((x) => `<li><b>${x.d === "i" ? "i" : x.d}</b><span>${esc(x.t)}<small>${esc(x.s)}</small></span></li>`).join("");
+  return [
+    { ic: "shield", k: "Welcome", t: "Welcome to Vigilanza", p: "Vigilanza assesses one AI use case at a time against the MAS Guidelines on AI Risk Management (AIRMG). You answer plain questions, and it works out the ratings using a fixed, versioned method.",
+      b: ["Materiality, applicable risks, inherent risk, control testing and residual risk in one place.", "Every question and control traces back to the MAS paragraph behind it.", "The outputs are an Excel workbook with live formulas and a PDF summary for your records."] },
+    { ic: "steps", k: "How an assessment flows", t: "Five steps, in order", p: "Each step unlocks the next. The right-hand panel always shows the result so far and what to do next.", html: `<ol class="tour-steps">${stepPills}</ol>` },
+    { ic: "ctl", k: "Controls", t: "Controls live in the right place", p: "Each control is a standalone statement, with the MAS paragraph and its original text one click away.",
+      b: ["<b>Use-case controls</b> are tested inside each assessment in Step 4.", "<b>Enterprise and baseline controls</b> are tested once for the whole bank on the Bank controls page, and their results feed into every use case's residual risk.", "<b>Controls evidenced by the assessment</b>, such as materiality assessment and the AI inventory, are met by completing it."], raw: true },
+    { ic: "people", k: "Roles", t: "Who does what", p: "Your administrator gives you one or more roles. Steps that are yours are marked \"Your step\".",
+      html: `<ul class="tour-roles">${Object.keys(ROLES).map((r) => `<li class="${roles.includes(r) ? "on" : ""}"><b>${esc(ROLES[r].name)}${roles.includes(r) ? ` <span class="chip">You</span>` : ""}</b><span>${esc(ROLES[r].does)}</span></li>`).join("")}</ul><p class="small mute">Segregation of duties is enforced: whoever prepares an assessment can't test or approve it.</p>` },
+    { ic: "help", k: "Guidance", t: "Help on every screen", p: "You shouldn't need a manual.",
+      b: ["Each step opens with an \"About this step\" box that says who acts and what to do.", "Every question has a \"Why this question?\" link with the MAS text behind it.", "Questions pre-filled from the materiality assessment are marked, so you only confirm them."] },
+    { ic: "audit", k: "Governance", t: "Built for audit", p: "Everything is recorded, so second line and internal audit can rely on it.",
+      b: ["Answers save as you type, and every change is logged with who, when and what.", "The method is versioned. Approved assessments keep the method and bank-level results they used.", "Assessments can be returned with comments, re-opened, archived and exported."] },
+  ];
+}
 let tourI = 0;
 function showTour(i = 0) {
-  tourI = i; const [t, p] = TOUR[i], last = i === TOUR.length - 1;
-  modal(`<div class="tour-dots" aria-hidden="true">${TOUR.map((_, j) => `<i class="${j === i ? "on" : ""}"></i>`).join("")}</div><p class="small mute" style="margin-top:10px">${i + 1} of ${TOUR.length}</p><h2>${esc(t)}</h2><p class="lead">${esc(p)}</p>
-   <div class="toolbar" style="justify-content:space-between;margin-top:18px"><button class="btn ghost" data-act="tourEnd">Skip</button><span style="display:flex;gap:8px;flex-wrap:wrap">${i ? `<button class="btn" data-act="tour" data-v="${i - 1}">Back</button>` : ""}${last ? `<button class="btn" data-act="tourSample">Open the sample</button><button class="btn pri" data-act="tourNew">Start my first assessment</button>` : `<button class="btn pri" data-act="tour" data-v="${i + 1}">Next</button>`}</span></div>`);
+  const S = tourSlides(); tourI = Math.max(0, Math.min(i, S.length)); const last = tourI === S.length;
+  const dots = Array.from({ length: S.length + 1 }, (_, j) => `<button type="button" class="${j === tourI ? "on" : ""}" data-act="tour" data-v="${j}" aria-label="Go to slide ${j + 1}"></button>`).join("");
+  let body;
+  if (last) {
+    const roles = session ? myRoles() : [];
+    const acts = [];
+    if (!roles.length || roles.includes("business")) acts.push(["tourNew", "Start a new assessment", "Describe a use case and answer the materiality questions.", true]);
+    if (roles.includes("tester")) acts.push(["tourGo:programme", "Test bank-level controls", "Rate enterprise and baseline controls once for the bank."]);
+    if (roles.includes("tester") || roles.includes("reviewer")) acts.push(["tourGo:home", "See assessments waiting for me", "Open the list and pick up items marked for your role."]);
+    acts.push(["tourSample", "Explore the sample", "A finished chatbot assessment, ready to click through."]);
+    acts.push(["tourGo:guide", "Read how it works", "The full method, roles and scoring rules."]);
+    body = `${tIcon("go")}<p class="tour-k">Get started</p><h2>Where would you like to begin?</h2>
+      <div class="tour-go">${acts.map(([a, t, d, pri]) => `<button type="button" class="${pri ? "pri" : ""}" data-act="${a}"><b>${esc(t)}</b><span>${esc(d)}</span></button>`).join("")}</div>`;
+  } else {
+    const x = S[tourI];
+    body = `${tIcon(x.ic)}<p class="tour-k">${esc(x.k)}</p><h2>${esc(x.t)}</h2><p class="lead">${esc(x.p)}</p>${x.b ? `<ul class="tour-b">${x.b.map((l) => `<li>${x.raw ? l : esc(l)}</li>`).join("")}</ul>` : ""}${x.html || ""}`;
+  }
+  modal(`<div class="tour" data-tour="1"><div class="tour-top"><div class="tour-dots">${dots}</div><span class="small mute">${tourI + 1} of ${S.length + 1}</span></div>${body}
+   <div class="toolbar" style="justify-content:space-between;margin-top:20px"><button class="btn ghost" data-act="tourEnd">${last ? "Close" : "Skip tour"}</button><span style="display:flex;gap:8px;flex-wrap:wrap">${tourI ? `<button class="btn" data-act="tour" data-v="${tourI - 1}">Back</button>` : ""}${last ? "" : `<button class="btn pri" data-act="tour" data-v="${tourI + 1}">Next</button>`}</span></div>
+   <p class="small mute" style="margin:12px 0 0">Tip: use the arrow keys to move, Esc to close. The tour opens each time you sign in; reopen it any time with "Take the tour".</p></div>`);
+  const f = $("#layer [data-tour] .toolbar .btn.pri") || $("#layer .tour-go button"); if (f) f.focus();
 }
 
 /* ======================= actions ======================= */
@@ -804,8 +910,8 @@ function doFlow(v) {
     const from = a.status; a.status = st; a.people ||= {};
     if (v === "toTesting") { a.people.preparer = actor(); delete a.people.tester; delete a.people.approver; }
     if (v === "toReview") a.people.tester = actor();
-    if (v === "approve") { a.people.approver = actor(); a.methodSnapshot = clone(M); a.methodVersion = methodVersion(); a.residualInfo ||= {}; if (!a.residualInfo.approvedBy) a.residualInfo.approvedBy = actorName() + ", " + today(); }
-    if (v === "reopen") { delete a.methodSnapshot; delete a.people.approver; }
+    if (v === "approve") { a.people.approver = actor(); a.methodSnapshot = clone(M); a.progSnapshot = clone(prog.ctrl || {}); a.methodVersion = methodVersion(); a.residualInfo ||= {}; if (!a.residualInfo.approvedBy) a.residualInfo.approvedBy = actorName() + ", " + today(); }
+    if (v === "reopen") { delete a.methodSnapshot; delete a.progSnapshot; delete a.people.approver; }
     audit("Status", from, st); logEvent(label, note); touch("a"); render(); toast(label + ".");
   };
   if (v === "return") ask("Return this assessment", "Say what needs to change. The comments are kept in the history.", "Return", true, (note) => { if (!note.trim()) { toast("Please add a comment so the team knows what to change."); return false; } run(note.trim()); });
@@ -826,7 +932,9 @@ async function exportXlsx() {
     if (!window.ExcelJS) await loadScript("https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js");
     const b64 = (await (await fetch("template.b64.txt")).text()).trim(); const bin = atob(b64); const buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
     const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
-    window.AIRMExporter.fill(wb, D, methodFor(a), { ...a, ctrl: cur.c.ctrl || {} });
+    wb.eachSheet((ws) => ws.eachRow((row) => row.eachCell((c) => { if (typeof c.value === "string" && /\bv11\b/i.test(c.value)) c.value = c.value.replace(/\s*\(v11\)/gi, "").replace(/^v11 adds /i, "This workbook includes ").replace(/\bv11\b/gi, "this version"); })));
+    const pc = progFor(a), merged = { ...cur.c.ctrl }; D.controls.forEach((x) => { if (x.track === "E" || x.track === "C") merged[x.id] = pc[x.id] || {}; });
+    window.AIRMExporter.fill(wb, D, methodFor(a), { ...a, ctrl: merged });
     const out = await wb.xlsx.writeBuffer();
     await saveFile(fileBase(a) + "_AI_Risk_Control_Testing.xlsx", new Blob([out]));
   } catch (e) { toast("Couldn't build the Excel file: " + (e.message || e)); }
@@ -843,7 +951,7 @@ async function exportPdf() {
     doc.setFont("helvetica", "bold"); doc.setFontSize(20); doc.text("Vigilanza · AI risk assessment summary", 40, 50);
     doc.setFontSize(13); doc.text(h.name || "Untitled use case", 40, 72);
     doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(90);
-    doc.text(`Status: ${a.status}   ·   Generated ${new Date().toLocaleString()}   ·   Method: AI Risk Control Testing Sheet v11`, 40, 88);
+    doc.text(`Status: ${a.status}   ·   Generated ${new Date().toLocaleString()}   ·   Method: Vigilanza ${vlabel(a.methodVersion || methodVersion())}`, 40, 88);
     doc.setTextColor(0);
     const T = (head, body, opts = {}) => doc.autoTable({ head: [head], body, startY: (doc.lastAutoTable ? doc.lastAutoTable.finalY : 96) + 16, styles: { fontSize: 8.5, cellPadding: 4 }, headStyles: { fillColor: [20, 17, 16] }, margin: { left: 40, right: 40 }, ...opts });
     T(["Use case", ""], [["Inventory ID", h.inventoryId || ""], ["Business owner", h.businessOwner || ""], ["Assessor / date", [h.assessor, h.date].filter(Boolean).join(" / ")], ["Third-party AI", h.thirdParty === "Y" ? "Yes" : h.thirdParty === "N" ? "No" : ""], ["Description", h.description || ""]], { columnStyles: { 0: { cellWidth: 130, fontStyle: "bold" } } });
@@ -870,12 +978,16 @@ document.addEventListener("click", (ev) => {
   if (act === "new") return createAssessment(blankAssessment());
   if (act === "sample") { const [a, c] = sampleAssessment(); return createAssessment(a, c); }
   if (act === "tour") return showTour(+v);
-  if (act === "tourEnd") { lsSet("airm.toured", 1); return closeModal(); }
-  if (act === "tourNew") { lsSet("airm.toured", 1); closeModal(); return createAssessment(blankAssessment()); }
-  if (act === "tourSample") { lsSet("airm.toured", 1); closeModal(); const [a, c] = sampleAssessment(); return createAssessment(a, c); }
+  if (act === "tourEnd") return closeModal();
+  if (act === "tourNew") { closeModal(); return createAssessment(blankAssessment()); }
+  if (act === "tourSample") { closeModal(); const ex = list.find((x) => x.data && x.data.sample && !x.data.archived); if (ex) return go(ex.id + "-s0"); const [a, c] = sampleAssessment(); return createAssessment(a, c); }
+  if (act.startsWith("tourGo:")) { closeModal(); return go(act.slice(7)); }
   if (act === "mClose") { pending = null; return closeModal(); }
   if (act === "mOk") { const note = ($("#askNote") || {}).value || ""; const f = pending; if (f && f(note) === false) return; pending = null; return closeModal(); }
   if (act === "saveM") return saveMethod();
+  if (act === "ptrack") { ui.pf = { track: v, q: "", owner: "", status: "" }; ui.popen.clear(); return render(); }
+  if (act === "toggleP") { const id = el.dataset.id; ui.popen.has(id) ? ui.popen.delete(id) : (ui.popen.clear(), ui.popen.add(id)); render(false); const t = document.getElementById("ctl_" + cls(id)); if (t && ui.popen.has(id)) t.scrollIntoView({ block: "nearest" }); return; }
+  if (act === "nextP") { const ids = [...document.querySelectorAll(".ctl")].map((n) => n.id); const i = ids.indexOf("ctl_" + cls(el.dataset.id)); ui.popen.clear(); const nx = ids[i + 1]; const c = nx && D.controls.find((x) => "ctl_" + cls(x.id) === nx); if (c) ui.popen.add(c.id); render(false); const t = nx && document.getElementById(nx); if (t) t.scrollIntoView({ block: "start" }); return; }
   if (act === "approveM") return decideMethod(true);
   if (act === "rejectM") return decideMethod(false);
   if (act === "userAdd") {
@@ -887,7 +999,7 @@ document.addEventListener("click", (ev) => {
     return saveDir(next, `${dirUsers()[email] ? "Updated" : "Added"} ${name} (${email})`);
   }
   if (act === "userDel") { const email = v, u = dirUsers()[email]; return ask("Remove " + (u ? u.name : email) + "?", "They will no longer be able to act on assessments. Their past actions stay in every history and change log.", "Remove", false, () => { const next = clone(dir); delete next.users[email]; saveDir(next, `Removed ${u ? u.name : ""} (${email})`); }); }
-  if (act === "resetM") { draftM = clone(DEF); render(); return toast("Loaded the v11 values. Select Propose to send them for approval."); }
+  if (act === "resetM") { draftM = clone(DEF); render(); return toast("Loaded the default values. Select Propose to send them for approval."); }
   if (act === "discardM") { draftM = clone(M); return render(); }
   if (!cur || !cur.a) return;
   if (act === "dim") { ui.dim = v; render(); return window.scrollTo({ top: $("#stepBody").offsetTop - 80 }); }
@@ -913,6 +1025,8 @@ document.addEventListener("change", (ev) => {
   if (t.id === "homeS") { ui.homeS = t.value; return render(); }
   if (t.dataset.mbind) { setPath(draftM, t.dataset.mbind, t.tagName === "SELECT" ? t.value : t.value === "" ? NaN : Number(t.value)); return render(); }
   if (t.dataset.cf) { ui.cf[t.dataset.cf] = t.value; return render(); }
+  if (t.dataset.pf) { ui.pf[t.dataset.pf] = t.value; return render(); }
+  if (t.dataset.pbind) { if (readOnly || role !== "tester") return; const [id, f] = t.dataset.pbind.split("|"); prog.ctrl ||= {}; progAudit(id, f, (prog.ctrl[id] || {})[f], t.value); prog.ctrl[id] = { ...(prog.ctrl[id] || {}), [f]: t.value }; progTouch(); return render(); }
   if (!cur || !cur.a || readOnly) return;
   if (t.dataset.opt) {
     if (cur.a.status === "Approved" || cur.a.archived) return;
@@ -928,6 +1042,8 @@ function bindSet(t) { if (cur.a.archived) return; const [k, f] = t.dataset.bind.
 document.addEventListener("input", (ev) => {
   const t = ev.target;
   if (t.id === "homeQ") { ui.homeQ = t.value; const pos = t.selectionStart; render(); const n = $("#homeQ"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } return; }
+  if (t.dataset.pf === "q") { ui.pf.q = t.value; clearTimeout(t._t); const pos = t.selectionStart; t._t = setTimeout(() => { render(); const n = $("#pf_q"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 250); return; }
+  if (t.dataset.ptext) { if (readOnly || role !== "tester") return; const [id, f] = t.dataset.ptext.split("|"); prog.ctrl ||= {}; progAudit(id, f, (prog.ctrl[id] || {})[f], t.value); prog.ctrl[id] = { ...(prog.ctrl[id] || {}), [f]: t.value }; progTouch(); return; }
   if (t.dataset.cf === "q") { ui.cf.q = t.value; clearTimeout(t._t); const pos = t.selectionStart; t._t = setTimeout(() => { render(); const n = $("#cf_q"); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 250); return; }
   if (!cur || !cur.a || readOnly) return;
   if (t.dataset.bind && t.tagName !== "SELECT") { bindSet(t); refreshSide(); if (t.dataset.bind === "header.name") { const h = $(".ahead h1"); if (h) h.textContent = t.value || "Untitled use case"; } }
@@ -952,13 +1068,18 @@ async function decideMethod(ok) {
     const log = [...((methodCfg && methodCfg.log) || []), { version: methodVersion(), rejected: true, by: P.by, byName: P.byName, approvedByName: actorName(), at: new Date().toISOString(), note: P.note, decision: note.trim(), changes: methodDiff(M, P.method).length }];
     try { await Store.set("config/method", { ...(methodCfg || { method: M, version: 0 }), log }); await Store.del("config/methodProposal"); toast("Change rejected."); } catch { toast("Couldn't record the decision."); }
   });
-  ask("Approve this method change?", `It becomes method v11.${n} and applies to every assessment that isn't approved yet. Approved assessments keep the version they were approved with.`, "Approve", false, async () => {
-    const log = [...((methodCfg && methodCfg.log) || []), { version: "v11." + n, by: P.by, byName: P.byName, approvedBy: actorId(), approvedByName: actorName(), at: new Date().toISOString(), note: P.note, changes: methodDiff(M, P.method).length }];
-    try { await Store.set("config/method", { method: P.method, version: n, log, updatedAt: new Date().toISOString() }); await Store.del("config/methodProposal"); draftM = null; toast("Method v11." + n + " is now in force."); } catch { toast("Couldn't approve the change."); }
+  ask("Approve this method change?", `It becomes method v1.${n} and applies to every assessment that isn't approved yet. Approved assessments keep the version they were approved with.`, "Approve", false, async () => {
+    const log = [...((methodCfg && methodCfg.log) || []), { version: "v1." + n, by: P.by, byName: P.byName, approvedBy: actorId(), approvedByName: actorName(), at: new Date().toISOString(), note: P.note, changes: methodDiff(M, P.method).length }];
+    try { await Store.set("config/method", { method: P.method, version: n, log, updatedAt: new Date().toISOString() }); await Store.del("config/methodProposal"); draftM = null; toast("Method v1." + n + " is now in force."); } catch { toast("Couldn't approve the change."); }
   });
 }
 document.getElementById("tourBtn").addEventListener("click", () => showTour(0));
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#layer .modal")) { pending = null; closeModal(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("#layer .modal")) { pending = null; closeModal(); return; }
+  if ($("#layer [data-tour]") && !/INPUT|TEXTAREA|SELECT/.test((e.target && e.target.tagName) || "")) {
+    if (e.key === "ArrowRight") { e.preventDefault(); showTour(tourI + 1); } else if (e.key === "ArrowLeft") { e.preventDefault(); showTour(tourI - 1); }
+  }
+});
 window.addEventListener("hashchange", route);
 window.addEventListener("beforeunload", () => { if (save.a.dirty) flush("a"); if (save.c.dirty) flush("c"); });
 
@@ -978,6 +1099,7 @@ window.addEventListener("beforeunload", () => { if (save.a.dirty) flush("a"); if
   if (!db) canEdit = true; // browser-only mode: the person owns their own copy
   Store.subscribeDoc("config/method", (data) => { methodCfg = data || null; if (data && data.method) { M = { ...clone(DEF), ...clone(data.method) }; if (location.hash !== "#settings" || !proposal) draftM = null; } render(); });
   Store.subscribeDoc("config/methodProposal", (data) => { proposal = data && data.method ? data : null; if (location.hash === "#settings") draftM = null; render(); });
+  Store.subscribeDoc("programme/controls", (data) => { if (progSave.dirty || progSave.busy) return; prog = data && data.ctrl ? data : { ctrl: {}, audit: [] }; if (location.hash === "#programme" || cur) render(true); });
   Store.subscribeDoc("config/users", (data) => { dir = data && data.users ? data : null; syncAccess(); render(); });
   syncAccess();
   Store.subscribeList("assessments", (rows) => { list = rows; listLoaded = true; if (!cur) render(); });
