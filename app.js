@@ -63,9 +63,8 @@ function afterSignIn(fresh) {
   if (booted) { syncAccess(); startDataSubscriptions(); render(); }
   if (fresh && session && session.demo && !listLoaded) return setTimeout(() => afterSignIn(true), 300);
   document.body.classList.remove("signedout"); paintMe();
-  // Every sign-in (and each new browser session) starts with the tour.
-  let seen = false; try { seen = sessionStorage.getItem("vig.tourShown") === "1"; } catch {}
-  if (fresh || !seen) { try { sessionStorage.setItem("vig.tourShown", "1"); } catch {} showTour(0); }
+  const tourKey = "vig.tourShown." + (session.id || "demo");
+  if (!lsGet(tourKey, false)) { lsSet(tourKey, true); showTour(0); }
 }
 function appSession(authSession) {
   const u = authSession && authSession.user;
@@ -1233,7 +1232,7 @@ function showTour(i = 0) {
   }
   modal(`<div class="tour" data-tour="1"><div class="tour-top"><div class="tour-dots">${dots}</div><span class="small mute">${tourI + 1} of ${S.length + 1}</span></div>${body}
    <div class="toolbar" style="justify-content:space-between;margin-top:20px"><button class="btn ghost" data-act="tourEnd">${last ? "Close" : "Skip tour"}</button><span style="display:flex;gap:8px;flex-wrap:wrap">${tourI ? `<button class="btn" data-act="tour" data-v="${tourI - 1}">Back</button>` : ""}${last ? "" : `<button class="btn pri" data-act="tour" data-v="${tourI + 1}">Next</button>`}</span></div>
-   <p class="small mute" style="margin:12px 0 0">Tip: use the arrow keys to move, Esc to close. The tour opens each time you sign in; reopen it any time with "Take the tour".</p></div>`);
+   <p class="small mute" style="margin:12px 0 0">Tip: use the arrow keys to move, Esc to close. The tour opens once per account on this browser; reopen it any time with "Take the tour".</p></div>`);
   const f = $("#layer [data-tour] .toolbar .btn.pri") || $("#layer .tour-go button"); if (f) f.focus();
 }
 
