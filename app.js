@@ -132,6 +132,52 @@ $("#gForm").addEventListener("submit", async (e) => {
     gateMsg(error && error.message ? error.message : "Couldn't connect to Supabase. Check your connection and try again.");
   } finally { submit.disabled = false; }
 });
+$("#gCreateAccount").addEventListener("click", () => {
+  $("#gForm").hidden = true;
+  $("#gSignUpForm").hidden = false;
+  $("#gSignUpEmail").value = $("#gEmail").value.trim();
+  $("#gMsg").hidden = true;
+  $("#gName").focus();
+});
+$("#gSignUpCancel").addEventListener("click", () => {
+  $("#gSignUpForm").hidden = true;
+  $("#gForm").hidden = false;
+  $("#gEmail").value = $("#gSignUpEmail").value.trim();
+  $("#gSignUpMsg").hidden = true;
+  $("#gEmail").focus();
+});
+$("#gSignUpForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("#gName").value.trim();
+  const email = $("#gSignUpEmail").value.trim();
+  const password = $("#gSignUpPw").value;
+  if (!name) { $("#gSignUpMsg").textContent = "Enter your name."; $("#gSignUpMsg").hidden = false; return $("#gName").focus(); }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { $("#gSignUpMsg").textContent = "Enter a valid work email."; $("#gSignUpMsg").hidden = false; return $("#gSignUpEmail").focus(); }
+  if (password.length < 8) { $("#gSignUpMsg").textContent = "Use a password with at least 8 characters."; $("#gSignUpMsg").hidden = false; return $("#gSignUpPw").focus(); }
+  if (!authClient) { $("#gSignUpMsg").textContent = authSetupMessage(); $("#gSignUpMsg").hidden = false; return; }
+  const submit = $("#gSignUpForm button[type=submit]");
+  submit.disabled = true; $("#gSignUpMsg").hidden = true;
+  try {
+    const { data, error } = await authClient.auth.signUp({
+      email,
+      password,
+      options: { data: { full_name: name }, emailRedirectTo: window.location.origin },
+    });
+    if (error) { $("#gSignUpMsg").textContent = error.message; $("#gSignUpMsg").hidden = false; }
+    else if (data.session) {
+      $("#gSignUpForm").hidden = true;
+      $("#gSignUpPw").value = "";
+    }
+    else if (!data.session) {
+      $("#gSignUpMsg").textContent = "Account created. Check your email to confirm your account, then sign in.";
+      $("#gSignUpMsg").hidden = false;
+      $("#gSignUpPw").value = "";
+    }
+  } catch (error) {
+    $("#gSignUpMsg").textContent = error && error.message ? error.message : "Couldn't create your account. Check your connection and try again.";
+    $("#gSignUpMsg").hidden = false;
+  } finally { submit.disabled = false; }
+});
 document.querySelectorAll("[data-sso]").forEach((b) => b.addEventListener("click", () => gateMsg(b.dataset.sso + " single sign-on is set up for each organisation in the hosted version. For now, sign in with your work email.")));
 $("#gForgot").addEventListener("click", async () => {
   const email = $("#gEmail").value.trim();
@@ -174,7 +220,6 @@ $("#gResetCancel").addEventListener("click", async () => {
   }
   showSignInForm();
 });
-$("#gRequest").addEventListener("click", () => gateMsg("Ask your Vigilanza administrator to invite you."));
 $("#gDemo").addEventListener("click", () => {
   session = { email: "", name: "Demo visitor", demo: true, at: new Date().toISOString() };
   if (booted) afterSignIn(true); else { pendingFresh = true; document.body.classList.remove("signedout"); paintMe(); }
@@ -423,6 +468,10 @@ const Local = {
   },
 };
 const hasRemoteSession = () => !!authClient && !!session && !session.demo;
+const privateCollections = new Set(["assessments", "controlResults"]);
+const remoteDocumentId = (collection, documentId) => privateCollections.has(collection) && session
+  ? session.id + "/" + documentId
+  : documentId;
 const storeError = (error) => {
   const result = new Error(error && error.message ? error.message : "Supabase data request failed.");
   result.code = error && error.code === "42501" ? "invalid_argument" : error && error.code;
@@ -437,6 +486,7 @@ const Store = {
     }
     if (hasRemoteSession()) {
       let active = true;
+      const prefix = session.id + "/";
       const refresh = async () => {
         try {
           const { data, error } = await authClient.from("vigilanza_documents")
@@ -448,7 +498,9 @@ const Store = {
             return;
           }
           listNote = "";
-          cb((data || []).map((row) => ({ id: row.document_id, data: row.body })));
+          cb((data || [])
+            .filter((row) => !privateCollections.has(col) || row.document_id.startsWith(prefix))
+            .map((row) => ({ id: privateCollections.has(col) ? row.document_id.slice(prefix.length) : row.document_id, data: row.body })));
         } catch (error) {
           if (!active) return;
           listNote = "Couldn't load saved assessments (" + (error.message || "network error") + ").";
@@ -464,7 +516,7 @@ const Store = {
           }
         });
       const timer = setTimeout(() => {
-        if (active && !listLoaded) { listNote = "The shared workspace is taking longer than expected to load."; render(); }
+        if (active && !listLoaded) { listNote = "Your assessments are taking longer than expected to load."; render(); }
       }, 10000);
       const done = () => clearTimeout(timer);
       refresh().then(done, (error) => {
@@ -479,7 +531,7 @@ const Store = {
     if (db) return db.doc(path).onSnapshot((s) => cb(s.exists ? s.data() : null, s.metadata), () => cb(null, {}));
     const col = path.split("/")[0], f = () => cb(lsGet(Local.key(path), null), {});
     if (hasRemoteSession()) {
-      const documentId = path.slice(path.indexOf("/") + 1);
+      const documentId = remoteDocumentId(col, path.slice(path.indexOf("/") + 1));
       let active = true;
       const refresh = async () => {
         try {
@@ -505,7 +557,7 @@ const Store = {
   async get(path) {
     if (db) { const s = await db.doc(path).get(); return s.exists ? s.data() : null; }
     if (hasRemoteSession()) {
-      const [collection, ...parts] = path.split("/"), documentId = parts.join("/");
+      const [collection, ...parts] = path.split("/"), documentId = remoteDocumentId(collection, parts.join("/"));
       const { data, error } = await authClient.from("vigilanza_documents")
         .select("body").eq("collection", collection).eq("document_id", documentId).maybeSingle();
       if (error) throw storeError(error);
@@ -516,7 +568,7 @@ const Store = {
   async set(path, data) {
     if (db) return db.doc(path).set(data);
     if (hasRemoteSession()) {
-      const [collection, ...parts] = path.split("/"), documentId = parts.join("/");
+      const [collection, ...parts] = path.split("/"), documentId = remoteDocumentId(collection, parts.join("/"));
       const table = authClient.from("vigilanza_documents");
       const { data: existing, error: readError } = await table.select("document_id")
         .eq("collection", collection).eq("document_id", documentId).maybeSingle();
@@ -538,7 +590,7 @@ const Store = {
   async del(path) {
     if (db) return db.doc(path).delete();
     if (hasRemoteSession()) {
-      const [collection, ...parts] = path.split("/"), documentId = parts.join("/");
+      const [collection, ...parts] = path.split("/"), documentId = remoteDocumentId(collection, parts.join("/"));
       const { error } = await authClient.from("vigilanza_documents").delete()
         .eq("collection", collection).eq("document_id", documentId);
       if (error) throw storeError(error);
@@ -597,12 +649,12 @@ let localMigrationCount = 0;
 let localMigrationError = "";
 function refreshLocalMigration() {
   localMigrationCount = 0; localMigrationError = "";
-  if (!hasRemoteSession() || !isAdmin() || lsGet("airm.supabase.migrationComplete", 0)) return;
-  try { localMigrationCount = Local.all().length; }
+  if (!hasRemoteSession() || lsGet("airm.supabase.migrationComplete", 0)) return;
+  try { localMigrationCount = Local.all().filter((doc) => privateCollections.has(doc.collection)).length; }
   catch (error) { localMigrationError = error.message || "Couldn't inspect browser data."; }
 }
 async function migrateLocalData() {
-  if (!hasRemoteSession() || !isAdmin()) return toast("Only a workspace administrator can migrate browser data.");
+  if (!hasRemoteSession()) return toast("Sign in before migrating browser data.");
   let docs;
   try { docs = Local.all(); }
   catch (error) { return toast(error.message || "Couldn't read browser data."); }
@@ -750,9 +802,9 @@ function render(keepFocus) {
 
 /* ======================= HOME ======================= */
 function viewHome() {
-  const banner = !db && !hasRemoteSession() ? `<div class="banner">Shared saving isn't available right now, so assessments are kept in this browser only and your team can't see them yet.</div>` : "";
+  const banner = !db && !hasRemoteSession() ? `<div class="banner">Supabase isn't available, so this account's assessments are saved only in this browser and won't appear on other devices until sync is restored.</div>` : "";
   const migration = localMigrationError ? `<div class="banner">Couldn't inspect saved browser data: ${esc(localMigrationError)}</div>`
-    : localMigrationCount ? `<div class="banner info">Found ${localMigrationCount} saved records in this browser. Migrate them to the shared workspace? Existing shared records will not be overwritten. <button class="btn sm" data-act="migrateLocal">Migrate browser data</button></div>` : "";
+    : localMigrationCount ? `<div class="banner info">Found ${localMigrationCount} assessment-related records in this browser. Import records owned by this account into your private Supabase workspace? <button class="btn sm" data-act="migrateLocal">Import my browser data</button></div>` : "";
   const q = ui.homeQ.toLowerCase();
   const rows = list.filter((x) => (!q || JSON.stringify([x.data.header?.name, x.data.header?.inventoryId, x.data.header?.businessOwner]).toLowerCase().includes(q)) && (ui.homeS === "Archived" ? !!x.data.archived : !x.data.archived && (!ui.homeS || x.data.status === ui.homeS)))
     .sort((a, b) => String(b.data.updatedAt || "").localeCompare(String(a.data.updatedAt || "")));
@@ -767,7 +819,7 @@ function viewHome() {
          <td><div class="bar" title="${s.progress || 0}% complete"><i style="width:${Math.max(0, Math.min(100, +s.progress || 0))}%"></i></div><span class="small mute">${+s.progress || 0}%</span></td>
          <td class="nowrap small">${esc(fmtDate(a.updatedAt))}</td><td><button class="btn sm" data-open="${esc(x.id)}">Open</button></td></tr>`; }).join("") || `<tr><td colspan="7" class="mute">No assessments match your search.</td></tr>`}
        </tbody></table></div>`;
-  const access = session && !myRoles().length ? `<div class="banner">You're signed in as ${esc(session.email)}, but haven't been assigned a role. Ask your Vigilanza administrator to add you; shared assessments stay unavailable until then.</div>` : isAdmin() && !hasDir() && !session.demo ? `<div class="banner info">No users are set up yet. <a href="#users">Set up users and roles</a> to enable access.</div>` : session && session.demo ? `<div class="banner info">Demo workspace: switch "Acting as" to play each role. Each role counts as a different person, so segregation of duties still applies.</div>` : "";
+  const access = session && !myRoles().length ? `<div class="banner">You're signed in as ${esc(session.email)}, but haven't been assigned a role. Ask your Vigilanza administrator to add you; your assessments stay unavailable until then.</div>` : isAdmin() && !hasDir() && !session.demo ? `<div class="banner info">No users are set up yet. <a href="#users">Set up users and roles</a> to enable access.</div>` : session && session.demo ? `<div class="banner info">Demo workspace: switch "Acting as" to play each role. Each role counts as a different person, so segregation of duties still applies.</div>` : "";
   return `${banner}${access}${migration}${listNote ? `<div class="banner">${esc(listNote)}</div>` : ""}
   <section class="hero">
     <div><h1>Assess an AI use case against the MAS AI risk guidelines</h1>
@@ -1045,7 +1097,7 @@ function viewGuide() {
   const m = D.method, Mx = M;
   return `<h1>How the assessment works</h1><p class="lead mute">A plain guide for first-time users. The portal follows the AI Risk Control Testing Sheet, based on the MAS Guidelines on AI Risk Management and the MindForge AI risk taxonomy.</p>
   <div class="sec-h"><h2>Quick start</h2></div>
-  <div class="card"><ol style="margin:0;padding-left:1.3em"><li>Sign in. Your administrator decides your roles: Business user, Control tester or Reviewer. If you hold more than one, pick the one you're acting as at the top of the page.</li><li>Select <b>Start a new assessment</b>, or open the sample to explore one that is already filled in.</li><li>Work through the steps in order. Each step starts with a short "About this step" box, and every question has a <b>Why this question?</b> link.</li><li>Your answers save automatically. Anyone with access to this page sees the same list of assessments.</li><li>When the assessment is approved, download the Excel workbook (with live formulas) or a PDF summary.</li></ol></div>
+  <div class="card"><ol style="margin:0;padding-left:1.3em"><li>Sign in or create an account. New accounts start as Business users; an administrator can assign Control tester or Reviewer roles. If you hold more than one, pick the one you're acting as at the top of the page.</li><li>Select <b>Start a new assessment</b>, or open the sample to explore one that is already filled in.</li><li>Work through the steps in order. Each step starts with a short "About this step" box, and every question has a <b>Why this question?</b> link.</li><li>Your answers save automatically to your account and follow you to other devices. Assessment records are private to your login; bank-wide method and control settings are shared.</li><li>When the assessment is approved, download the Excel workbook (with live formulas) or a PDF summary.</li></ol></div>
   <div class="sec-h"><h2>Who does what</h2></div>
   <div class="card" style="padding:4px 8px"><table class="stack"><thead><tr><th>Role</th><th>Steps</th><th>What they do</th></tr></thead><tbody>${Object.values(ROLES).map((r) => `<tr><td><b>${r.name}</b></td><td>${r.steps.filter((n) => n !== 4).map((n) => STEPS.find((s) => s.n === n).t).join(", ")}</td><td>${r.does}</td></tr>`).join("")}</tbody></table></div>
   <div class="sec-h"><h2>Status of an assessment</h2></div>

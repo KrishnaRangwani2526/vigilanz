@@ -249,11 +249,22 @@ body.signedout #gate{display:grid}
    <button class="g-go" type="submit">Sign in</button>
    <p class="g-msg" id="gMsg" role="status" hidden></p>
    <div class="g-alt">
-    <span>New to Vigilanza? <button type="button" id="gRequest">Request access</button></span>
+    <span>New to Vigilanza? <button type="button" id="gCreateAccount">Create an account</button></span>
     <span>Evaluating? <button type="button" id="gDemo">Explore with sample data</button></span>
    </div>
-   <p class="small mute" style="margin:0">Sign-in uses Supabase. Your administrator assigns your roles. Single sign-on is not configured yet.</p>
+   <p class="small mute" style="margin:0">Sign-in uses Supabase. New accounts start as Business users; an administrator can assign additional roles. Single sign-on is not configured yet.</p>
    <div class="g-foot"><span>Vigilanza v1.0</span><span>Privacy</span><span>Terms</span><span>Security</span><span>Aligned to the MAS Guidelines on AI Risk Management. Not affiliated with or endorsed by MAS.</span></div>
+  </form>
+  <form class="g-form" id="gSignUpForm" hidden>
+   <h2>Create your account</h2>
+   <p class="sub">Use the same email and password on any device to access your saved assessments.</p>
+   <div class="field"><label for="gName">Name</label><input id="gName" autocomplete="name" required></div>
+   <div class="field"><label for="gSignUpEmail">Work email</label><input id="gSignUpEmail" type="email" autocomplete="username" required></div>
+   <div class="field"><label for="gSignUpPw">Password</label><input id="gSignUpPw" type="password" autocomplete="new-password" minlength="8" required></div>
+   <button class="g-go" type="submit">Create account</button>
+   <p class="g-msg" id="gSignUpMsg" role="status" hidden></p>
+   <button class="btn ghost" id="gSignUpCancel" type="button">Back to sign in</button>
+   <p class="small mute" style="margin:0">Passwords are managed securely by Supabase.</p>
   </form>
   <form class="g-form" id="gResetForm" hidden>
    <h2>Set a new password</h2>
