@@ -131,6 +131,20 @@ $("#gForm").addEventListener("submit", async (e) => {
     gateMsg(error && error.message ? error.message : "Couldn't connect to Supabase. Check your connection and try again.");
   } finally { submit.disabled = false; }
 });
+$("#gGoogle").addEventListener("click", async () => {
+  if (!authClient) return gateMsg(authSetupMessage());
+  const button = $("#gGoogle");
+  button.disabled = true; $("#gMsg").hidden = true;
+  try {
+    const { error } = await authClient.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) gateMsg(error.message);
+  } catch (error) {
+    gateMsg(error && error.message ? error.message : "Couldn't start Google sign-in. Check your connection and try again.");
+  } finally { button.disabled = false; }
+});
 $("#gCreateAccount").addEventListener("click", () => {
   $("#gForm").hidden = true;
   $("#gSignUpForm").hidden = false;
